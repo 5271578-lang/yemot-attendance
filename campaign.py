@@ -22,8 +22,8 @@ import db
 
 DEFAULTS = {
     "campaign_title": "מוסיף והולך - אוצר הספרים",
-    "campaign_start": "2026-12-04T00:00",          # 24 Kislev 5787
-    "campaign_end": "2026-12-12T23:59",            # Zos Chanuka, 2 Teves 5787
+    "campaign_start": "2026-12-05T18:00",          # Motzaei Shabbos, 25 Kislev 5787
+    "campaign_end": "2026-12-11T13:00",            # Friday 1 Teves, before Shabbos
     "campaign_base": "25",
     "campaign_step": "5",
     "campaign_target": "80",
@@ -82,9 +82,15 @@ def end():
     return _dt("campaign_end")
 
 
+def shabbos(now):
+    """No dedications from Friday 13:00 until Motzaei Shabbos 18:00 (the line is as usual then)."""
+    wd = now.weekday()
+    return (wd == 4 and now.hour >= 13) or (wd == 5 and now.hour < 18)
+
+
 def active(now=None):
     now = now or db.now()
-    return start() <= now <= end()
+    return start() <= now <= end() and not shabbos(now)
 
 
 def pct(key):

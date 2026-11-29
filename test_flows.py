@@ -1994,6 +1994,9 @@ def test_campaign_line_for_everyone_and_kollel_hours():
     menu_call("0503333331")
     at(2026, 12, 13, 14, 0)                                       # after the campaign: as usual
     menu_call("0503333331")
+    at(2026, 12, 11, 15, 0)                                       # Friday afternoon (Shabbos): as usual
+    db.set_setting("campaign_end", "2026-12-14T00:00")
+    menu_call("0503333331")
 
 
 def test_campaign_dedication_and_payment(monkeypatch):
