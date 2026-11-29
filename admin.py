@@ -1433,6 +1433,12 @@ def campaign_page():
             paid = float(f.get("paid") or campaign.pay_now(b))
             campaign.add_manual(sku, f.get("donor", "").strip(), f.get("phone", "").strip(), paid, f.get("note", "").strip())
             return redirect(url_for("admin.campaign_page", msg=f"נרשמה הקדשה לספר {sku}"))
+        if f.get("test") == "start":
+            campaign.start_test()
+            return redirect(url_for("admin.campaign_page", msg="הניסיון התחיל: חצי שעה, רק למנהלים. מתקשרים לקו, מקישים 3 ואת המק\"ט 9999"))
+        if f.get("test") == "end":
+            campaign.end_test()
+            return redirect(url_for("admin.campaign_page", msg="הניסיון הסתיים, ספר הניסיון וההקדשות שלו נמחקו"))
         did = int(f.get("did") or 0)
         act = f.get("act")
         if did and act in ("paid", "cancelled", "pledge"):
@@ -1452,6 +1458,10 @@ def campaign_page():
 {% if msg %}<p class="box"><b>{{ msg }}</b></p>{% endif %}
 <p>{% if active %}<b>הקמפיין פעיל עכשיו</b>: כל מי שמתקשר מגיע לשלוחת המבצע. אברכים בשעות הכולל מגיעים לכולל.{% else %}<span class="muted">הקמפיין לא פעיל עכשיו (הקו רגיל).</span>{% endif %}
 {% if not ready %}<br><span class="warn">נדרים פלוס עוד לא מחובר (חסר NEDARIM_MOSAD בשרת): הקדשה בקו נרשמת כהתחייבות, בלי תשלום.</span>{% endif %}</p>
+<div class="box"><form method="post" style="display:inline"><b>ניסיון</b>:
+{% if testing %}<span class="warn">ניסיון פעיל עד {{ test_until }}</span> – מנהלים שמתקשרים מגיעים לתפריט המבצע. ספר ניסיון: מק"ט 9999, 2 ₪.
+<button name="test" value="end">סיום הניסיון ומחיקתו</button>{% else %}חצי שעה של תפריט המבצע למנהלים בלבד, עם ספר ניסיון ב-2 ₪ (מק"ט 9999), לבדיקת התשלום.
+<button name="test" value="start">התחלת ניסיון</button>{% endif %}</form></div>
 <div class="box"><form method="post"><input type="hidden" name="settings" value="1">
 <b>הגדרות</b><br>מתחיל <input name="campaign_start" value="{{ s.campaign_start }}" class="num" size="16">
 עד <input name="campaign_end" value="{{ s.campaign_end }}" class="num" size="16"> <span class="muted">(שנה-חודש-יום ושעה, למשל 2026-12-04T00:00)</span><br>
@@ -1484,6 +1494,7 @@ def campaign_page():
 שולם <input name="paid" size="6" placeholder="אוטומטי"> ₪ הערה <input name="note"> <button>רישום</button></form></div>"""
     return page(body, rows=rows, ded=ded, refunds=refunds, t=totals, st=CAMP_STATUS, fmt=fmt,
                 s={k: campaign.setting(k) for k in campaign.DEFAULTS}, active=campaign.active(), ready=campaign.ready(),
+                testing=campaign.test_running(), test_until=fmt(db.get_setting("campaign_test_until") or "") if campaign.test_running() else "",
                 msg=request.args.get("msg"))
 
 

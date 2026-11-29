@@ -46,6 +46,7 @@ def seed():
     at(2026, 11, 17, 2, 20)
     with db.connect() as c:
         c.execute("DELETE FROM settings WHERE key LIKE 'line_exp%' OR key LIKE 'money_%' OR key LIKE 'bonuses_%' OR key LIKE 'family_%' OR key LIKE 'campaign_%'")
+        c.execute("DELETE FROM settings WHERE key='campaign_test_until'")
         c.execute("INSERT INTO settings(key, value) VALUES ('campaign_end', '2000-01-01T00:00')")   # off unless a test sets it
         c.execute("DELETE FROM camp_dedications")
         c.execute("DELETE FROM camp_books")
@@ -2056,3 +2057,24 @@ def test_campaign_admin_page():
                                                               "campaign_title": "x"})
     assert r.status_code == 302
     assert client.get("/admin/campaign.xlsx", headers=AUTH).status_code == 200
+
+
+def test_campaign_trial_for_managers(monkeypatch):
+    seed()
+    import campaign
+    monkeypatch.setattr(campaign, "MOSAD", "7000000")
+    at(2026, 11, 29, 17, 40)
+    client.post("/admin/campaign", headers=AUTH, data={"test": "start"})
+    assert "לעדכון כניסה הקישו 1" in Call("0503333331").start()          # avrechim: as usual
+    c = Call("0501111111")                                              # a manager: the campaign
+    assert "מוסיף והולך" in c.start()
+    c.press("3")
+    assert "ספר ניסיון" in c.press("9999") and "תשלמו 2 שקלים" in c.last
+    c.press("1")
+    assert "credit_card=nedarim_plus,2," in c.press("/8/t.wav")
+    c.values["CreditCard_CODE"] = "OK"
+    assert "הוקדש על שמכם" in c._send()
+    assert "ספר ניסיון" in client.get("/admin/campaign", headers=AUTH).get_data(as_text=True)
+    client.post("/admin/campaign", headers=AUTH, data={"test": "end"})
+    assert not campaign.dedications() and not campaign.books()
+    assert "לעדכון כניסה הקישו 1" in Call("0501111111").start()

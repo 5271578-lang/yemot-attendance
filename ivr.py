@@ -236,7 +236,8 @@ def start(r):
     r.s["data"]["call_start"] = db.now().isoformat()
     caller = db.normalize_phone(value("ApiPhone") or "")
     emps = find_by_phone(caller) if caller else []
-    if campaign.active() and not (len(emps) == 1 and schedule.clock_in_open(emps[0], db.now())):
+    if campaign.active_for(emps) and not (len(emps) == 1 and schedule.clock_in_open(emps[0], db.now())
+                                          and not campaign.test_running()):
         r.s["data"]["camp_emp"] = emps[0]["id"] if len(emps) == 1 else None
         r.s["data"]["caller"] = caller
         r.say(CAMP["welcome"])

@@ -108,12 +108,46 @@ def sku_digits(sku):
 
 # ---- catalog --------------------------------------------------------------
 
+TEST_SKU = 9999                                    # page 89, place 99: the test book (see start_test)
+TEST_MINUTES = 30
+
+
+def test_running(now=None):
+    t = db.get_setting("campaign_test_until")
+    return bool(t) and (now or db.now()) < db.parse(t)
+
+
+def start_test():
+    """A trial for managers only: the campaign menu for them for half an hour, with one book at 2 shekels."""
+    db.set_setting("campaign_test_until", (db.now() + timedelta(minutes=TEST_MINUTES)).isoformat())
+    with db.connect() as c:
+        c.execute("INSERT OR REPLACE INTO camp_books(sku, page, pos, title, price) VALUES (?,?,?,?,?)",
+                  (TEST_SKU, 89, 99, "ספר ניסיון", 2))
+
+
+def end_test():
+    db.set_setting("campaign_test_until", "")
+    with db.connect() as c:
+        c.execute("DELETE FROM camp_books WHERE sku=?", (TEST_SKU,))
+        c.execute("DELETE FROM camp_dedications WHERE sku=?", (TEST_SKU,))
+
+
+def active_for(emps, now=None):
+    """The campaign menu for this caller: in the campaign, or a manager while a trial is running."""
+    if active(now):
+        return True
+    return test_running(now) and len(emps) == 1 and emps[0]["role"] in db.MANAGER_ROLES
+
+
 def books():
     with db.connect() as c:
-        return c.execute("SELECT * FROM camp_books ORDER BY page, pos").fetchall()
+        rows = c.execute("SELECT * FROM camp_books ORDER BY page, pos").fetchall()
+    return rows if test_running() else [b for b in rows if b["sku"] != TEST_SKU]
 
 
 def book(sku):
+    if sku == TEST_SKU and not test_running():
+        return None
     with db.connect() as c:
         return c.execute("SELECT * FROM camp_books WHERE sku=?", (sku,)).fetchone()
 
