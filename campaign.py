@@ -130,6 +130,7 @@ def start_test():
 
 def end_test():
     db.set_setting("campaign_test_until", "")
+    db.set_setting("camp_debug", "[]")
     with db.connect() as c:
         c.execute("DELETE FROM camp_books WHERE sku=?", (TEST_SKU,))
         c.execute("DELETE FROM camp_dedications WHERE sku=?", (TEST_SKU,))
