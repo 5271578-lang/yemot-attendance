@@ -1489,11 +1489,16 @@ def campaign_page():
 {% if d.status not in ('cancelled','failed') %}<button name="act" value="cancelled" onclick="return confirm('לבטל את ההקדשה? הספר יחזור להיות פנוי')">ביטול</button>{% endif %}
 {% if d.status == 'paid' and x and x.refund %}<button name="act" value="{{ 'unrefunded' if d.refunded_at else 'refunded' }}">{{ 'לא הוחזר' if d.refunded_at else 'הוחזר' }}</button>{% endif %}</form></td></tr>
 {% else %}<tr><td colspan="11" class="muted">אין עדיין הקדשות</td></tr>{% endfor %}</table></div>
+{% if debug or err %}<details class="box"><summary><b>יומן הקו (לבדיקת תקלות)</b></summary>
+{% if err %}<pre style="white-space:pre-wrap;direction:ltr;text-align:left" class="warn">{{ err }}</pre>{% endif %}
+<pre style="white-space:pre-wrap;direction:ltr;text-align:left;font-size:12px">{% for x in debug %}{{ x.t }} {{ x.call }} {{ 'IN ' ~ x['in'] if x['in'] else 'OUT ' ~ x.out }}
+{% endfor %}</pre></details>{% endif %}
 <div class="box"><form method="post"><input type="hidden" name="manual" value="1"><b>הקדשה ידנית</b> (תרומה שהגיעה שלא דרך הקו):
 מק"ט <input name="sku" size="5" class="num" required> שם התורם <input name="donor"> טלפון <input name="phone" size="11" class="num">
 שולם <input name="paid" size="6" placeholder="אוטומטי"> ₪ הערה <input name="note"> <button>רישום</button></form></div>"""
     return page(body, rows=rows, ded=ded, refunds=refunds, t=totals, st=CAMP_STATUS, fmt=fmt,
                 s={k: campaign.setting(k) for k in campaign.DEFAULTS}, active=campaign.active(), ready=campaign.ready(),
+                debug=json.loads(db.get_setting("camp_debug") or "[]")[::-1], err=db.get_setting("ivr_last_error"),
                 testing=campaign.test_running(), test_until=fmt(db.get_setting("campaign_test_until") or "") if campaign.test_running() else "",
                 msg=request.args.get("msg"))
 

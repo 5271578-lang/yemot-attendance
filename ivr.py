@@ -177,6 +177,7 @@ def ivr():
     if SECRET and not hmac.compare_digest(value("key") or "", SECRET):
         return respond("go_to_folder=hangup")
     call_id = value("ApiCallId") or ""
+    _camp_log(call_id)
     if value("hangup") == "yes":
         did = db.get_session(call_id)["data"].get("camp_paying") if call_id else None
         if did:
@@ -186,6 +187,37 @@ def ivr():
     s["data"].setdefault("seq", 0)
     r = Reply(s)
     waiting = s["data"].get("await")
+    try:
+        _dispatch(r, s, waiting)
+    except Exception:
+        import traceback
+        db.set_setting("ivr_last_error", db.now().isoformat() + "\n" + traceback.format_exc()[-3000:])
+        r = Reply(s)
+        r.say("אירעה תקלה. נסו שוב מאוחר יותר").hangup()
+    if not r.action or not r.action.startswith(("read=", "credit_card=")):
+        s["data"]["await"] = None
+    db.save_session(call_id, employee_id=s["employee_id"], **s["data"])
+    out = r.text()
+    _camp_log(call_id, out)
+    return respond(out)
+
+
+def _camp_log(call_id, reply=None):
+    """While the campaign or a trial runs: the last requests and answers of the line (no secrets: the card details
+    never reach this server), shown on the admin page to see what the phone system sent back after a payment."""
+    if not (campaign.active() or campaign.test_running()):
+        return
+    import json
+    log = json.loads(db.get_setting("camp_debug") or "[]")
+    if reply is None:
+        vals = {k: request.values.getlist(k)[-1] for k in request.values if k not in ("key",)}
+        log.append({"t": db.now().strftime("%H:%M:%S"), "call": call_id[-6:], "in": vals})
+    else:
+        log.append({"t": db.now().strftime("%H:%M:%S"), "call": call_id[-6:], "out": reply[:400]})
+    db.set_setting("camp_debug", json.dumps(log[-40:], ensure_ascii=False))
+
+
+def _dispatch(r, s, waiting):
     if not waiting:
         start(r)
     else:
@@ -209,10 +241,6 @@ def ivr():
                 main_menu(r)
             else:
                 STEPS[waiting["step"]](r, answer, **waiting["ctx"])
-    if not r.action or not r.action.startswith(("read=", "credit_card=")):
-        s["data"]["await"] = None
-    db.save_session(call_id, employee_id=s["employee_id"], **s["data"])
-    return respond(r.text())
 
 
 def employee(r):
