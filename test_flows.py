@@ -45,7 +45,10 @@ def seed():
     SENT.clear()
     at(2026, 11, 17, 2, 20)
     with db.connect() as c:
-        c.execute("DELETE FROM settings WHERE key LIKE 'line_exp%' OR key LIKE 'money_%' OR key LIKE 'bonuses_%' OR key LIKE 'family_%'")
+        c.execute("DELETE FROM settings WHERE key LIKE 'line_exp%' OR key LIKE 'money_%' OR key LIKE 'bonuses_%' OR key LIKE 'family_%' OR key LIKE 'campaign_%'")
+        c.execute("INSERT INTO settings(key, value) VALUES ('campaign_end', '2000-01-01T00:00')")   # off unless a test sets it
+        c.execute("DELETE FROM camp_dedications")
+        c.execute("DELETE FROM camp_books")
         for t in ("moreshet_ledger", "moreshet_cycles", "change_requests", "moreshet_reports", "gifts", "tefila_draws", "tefila_entries", "trip_signups", "message_recipients", "messages", "attendance", "corrections", "shuttle_runs", "bonuses",
                   "uman", "call_sessions", "employees"):
             c.execute(f"DELETE FROM {t}")
@@ -1922,3 +1925,131 @@ if __name__ == "__main__":
         t()
         print("ok ", t.__name__)
     print(f"\nAll {len(tests)} tests passed.")
+
+
+# ---- Chanukah campaign (campaign.py) ---------------------------------------
+
+def camp_setup(pages=3, per=10):
+    import campaign
+    db.set_setting("campaign_start", "2026-12-04T00:00")
+    db.set_setting("campaign_end", "2026-12-12T23:59")
+    campaign.replace_catalog([(p, n, f"Book {p}-{n}", 100) for p in range(1, pages + 1) for n in range(1, per + 1)])
+    return campaign
+
+
+def test_campaign_numbers():
+    seed()
+    campaign = camp_setup()
+    for n in range(1, 9):                                         # page 1 reaches 80%
+        campaign.add_manual(1100 + n, "x", "", 75)
+    for n in range(1, 8):                                         # page 2: 7 of 10, not filled
+        campaign.add_manual(1200 + n, "x", "", 75)
+    campaign.add_manual(1301, "x", "", 75)
+    rows = campaign.summary()
+    assert [round(r["discount"], 2) for r in rows] == [0.25, 0.30, 0.30]
+    assert rows[0]["filled"] and not rows[1]["filled"] and rows[1]["need"] == 8
+    assert [round(r["max_discount"], 2) for r in rows] == [0.25, 0.30, 0.35]
+    ref = {x["d"]["sku"]: x["refund"] for x in campaign.refunds()}
+    assert ref[1101] == 0 and ref[1201] == 5 and ref[1301] == 5
+    assert campaign.sku_of(8, 3) == 1803
+
+
+def test_campaign_catalog_file():
+    seed()
+    import campaign
+    import openpyxl
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "קטלוג"
+    ws.append(["עמוד", "מס' בעמוד", 'מק"ט', "שם הספר", "מחיר מלא (₪)"])
+    ws.append([1, 1, 1101, "משנה ברורה (דוגמה – להחליף)", 480])
+    ws.append([1, 2, None, "שולחן ערוך", 300])
+    ws.append([2, 1, None, "רמב\"ם", "1,200"])
+    ws.append([2, 1, None, "כפול", 50])
+    f = os.path.join(tempfile.mkdtemp(), "c.xlsx")
+    wb.save(f)
+    rows, warns = campaign.read_catalog_file(f)
+    assert rows == [(1, 2, "שולחן ערוך", 300.0), (2, 1, "רמב\"ם", 1200.0)]
+    assert len(warns) == 2
+
+
+def test_campaign_line_for_everyone_and_kollel_hours():
+    seed()
+    camp_setup()
+    at(2026, 12, 6, 14, 0)                                        # afternoon: an avrech gets the campaign, * = his menu
+    c = Call("0503333331")
+    t = c.start()
+    assert "מוסיף והולך" in t and "לתפריט הכולל הקישו כוכבית" in t
+    assert "לעדכון כניסה הקישו 1" in c.press("*")
+    c = Call("0599999999")                                        # a stranger
+    t = c.start()
+    assert "לאברכי הכולל, לכניסה למערכת" in t
+    assert "מצב הקמפיין" in c.press("2") and "הוקדשו 0 ספרים מתוך 30" in c.last
+    assert "בעמוד 1 הוקדשו 0 מתוך 10" in c.last
+    t = c.press("4")
+    assert "מ 1 עד 3" in t
+    t = c.press("2")
+    assert "עמוד 2" in t and "ספר 1 2 0 1" in t and "פנוי להקדשה" in t
+    at(2026, 12, 7, 2, 0)                                         # kollel hours: the avrech gets his kollel menu
+    menu_call("0503333331")
+    at(2026, 12, 13, 14, 0)                                       # after the campaign: as usual
+    menu_call("0503333331")
+
+
+def test_campaign_dedication_and_payment(monkeypatch):
+    seed()
+    campaign = camp_setup()
+    monkeypatch.setattr(campaign, "MOSAD", "7000000")
+    at(2026, 12, 6, 14, 0)
+    c = Call("0599999999")
+    c.start()
+    assert "ארבע ספרות" in c.press("3")
+    assert "אין בקטלוג" in c.press("9999")
+    t = c.press("1203")
+    assert "Book 2 3" in t and "מחירו 100 שקלים" in t and "תשלמו 75 שקלים" in t
+    assert ",record," in c.press("1")
+    t = c.press("/8/camp1.wav")
+    assert "credit_card=nedarim_plus,75,,1,1,,,7000000," in t and t.endswith(",GoBack")
+    assert "נדרים פלוס" in t
+    c2 = Call("0598888888")                                       # someone else meanwhile: the book is kept
+    c2.start(); c2.press("3")
+    assert "כבר הוקדש" in c2.press("1203")
+    c.values["CreditCard_CODE"] = "OK"
+    c.values["CreditCard_All"] = "OK.123"
+    t = c._send()
+    assert "הספר הוקדש על שמכם" in t
+    d = [x for x in campaign.dedications() if x["sku"] == 1203][0]
+    assert d["status"] == "paid" and d["paid"] == 75 and d["phone"] == "0599999999" and d["recording"] == "/8/camp1"
+    # cancelled with *: the book is free again
+    c = Call("0597777777"); c.start(); c.press("3"); c.press("1204"); c.press("1"); c.press("/8/x.wav")
+    c.values["CreditCard_CODE"] = "GoBack"
+    assert "התשלום בוטל" in c._send()
+    assert not campaign.taken(1204)
+    # hung up while paying: kept, to be checked in Nedarim Plus
+    c = Call("0596666666"); c.start(); c.press("3"); c.press("1205"); c.press("1"); c.press("/8/y.wav")
+    client.post("/ivr", data={"ApiCallId": c.values["ApiCallId"], "hangup": "yes", "key": "s3cret"})
+    assert campaign.taken(1205) and [d["status"] for d in campaign.dedications() if d["sku"] == 1205] == ["check"]
+
+
+def test_campaign_without_nedarim_is_a_pledge():
+    seed()
+    campaign = camp_setup()
+    at(2026, 12, 6, 14, 0)
+    c = Call("0599999999"); c.start(); c.press("3"); c.press("1101"); c.press("1")
+    assert "תיצור אתכם קשר" in c.press("/8/z.wav")
+    assert campaign.dedications()[0]["status"] == "pledge" and campaign.taken(1101)
+
+
+def test_campaign_admin_page():
+    seed()
+    camp_setup()
+    import campaign
+    campaign.add_manual(1101, "Donor", "050", 75)
+    t = client.get("/admin/campaign", headers=AUTH).get_data(as_text=True)
+    assert "Book 1-1" in t and "Donor" in t
+    r = client.post("/admin/campaign", headers=AUTH, data={"settings": "1", "campaign_start": "2026-12-04T00:00",
+                                                              "campaign_end": "2026-12-12T23:59", "campaign_base": "25",
+                                                              "campaign_step": "5", "campaign_target": "80",
+                                                              "campaign_title": "x"})
+    assert r.status_code == 302
+    assert client.get("/admin/campaign.xlsx", headers=AUTH).status_code == 200

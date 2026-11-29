@@ -33,6 +33,14 @@ family.run_once_3()
 import trips as _trips
 _trips.move_old_short_once()
 _trips.move_old_long_once()
+import campaign  # noqa: E402
+campaign.init()
+if not db.get_setting("horaah_only_off"):     # 29/11/2026: Kollel Horaah avrechim (not in Kollel Chatzos) - inactive
+    with db.connect() as _c:
+        _off = [x[0] for x in _c.execute("SELECT name FROM employees WHERE active=1 AND in_day=1 AND in_night=0 "
+                                         "AND role='employee'")]
+        _c.execute("UPDATE employees SET active=0 WHERE active=1 AND in_day=1 AND in_night=0 AND role='employee'")
+    db.set_setting("horaah_only_off", db.now().isoformat() + " | " + ", ".join(_off))
 with db.connect() as _c:            # old error texts held the whole request address (with the token): remove them
     _c.execute("UPDATE message_recipients SET delivery_status='call failed (address too long)' WHERE delivery_status LIKE '%token=%'")
     _c.execute("UPDATE messages SET call_result='FAILED (address too long)' WHERE call_result LIKE '%token=%'")

@@ -18,6 +18,7 @@ from datetime import datetime, timedelta
 from flask import Blueprint, Response, request
 
 import assistant
+import campaign
 import db
 import hebcal
 import nbs
@@ -175,9 +176,12 @@ def step(fn):
 def ivr():
     if SECRET and not hmac.compare_digest(value("key") or "", SECRET):
         return respond("go_to_folder=hangup")
-    if value("hangup") == "yes":
-        return respond("ok")
     call_id = value("ApiCallId") or ""
+    if value("hangup") == "yes":
+        did = db.get_session(call_id)["data"].get("camp_paying") if call_id else None
+        if did:
+            campaign.unclear_if_paying(did)
+        return respond("ok")
     s = db.get_session(call_id)
     s["data"].setdefault("seq", 0)
     r = Reply(s)
@@ -186,9 +190,11 @@ def ivr():
         start(r)
     else:
         answer = value(waiting["name"])
-        if answer is None:                                    # answer lost: ask the same again
+        if answer is None and waiting["step"] == "camp_paid":   # never send the card payment twice
+            STEPS["camp_paid"](r, None, **waiting["ctx"])
+        elif answer is None:                                    # answer lost: ask the same again
             r.action = s["data"].get("last_action")
-        elif answer == "None" and waiting["step"] != "recorded":   # caller pressed nothing
+        elif answer == "None" and waiting["step"] not in ("recorded", "camp_recorded"):   # caller pressed nothing
             s["data"]["retries"] = s["data"].get("retries", 0) + 1
             if s["data"]["retries"] >= MAX_RETRIES or "again" not in waiting:
                 r.say(r.t("goodbye")).hangup()
@@ -203,7 +209,7 @@ def ivr():
                 main_menu(r)
             else:
                 STEPS[waiting["step"]](r, answer, **waiting["ctx"])
-    if not r.action or not r.action.startswith("read="):
+    if not r.action or not r.action.startswith(("read=", "credit_card=")):
         s["data"]["await"] = None
     db.save_session(call_id, employee_id=s["employee_id"], **s["data"])
     return respond(r.text())
@@ -230,6 +236,11 @@ def start(r):
     r.s["data"]["call_start"] = db.now().isoformat()
     caller = db.normalize_phone(value("ApiPhone") or "")
     emps = find_by_phone(caller) if caller else []
+    if campaign.active() and not (len(emps) == 1 and schedule.clock_in_open(emps[0], db.now())):
+        r.s["data"]["camp_emp"] = emps[0]["id"] if len(emps) == 1 else None
+        r.s["data"]["caller"] = caller
+        r.say(CAMP["welcome"])
+        return camp_menu(r)
     if len(emps) == 1:
         r.s["data"]["lang"] = emps[0]["language"] if emps[0]["language"] in LANGUAGES else "he"
         r.say(r.t("welcome"))
@@ -2627,3 +2638,215 @@ def notify(msg_id, by_tzintuk=False):
         c.executemany("UPDATE message_recipients SET delivery_status=? WHERE id=?",
                       [(("tzintuk" if by_tzintuk else "called") if ok else "call failed", x["id"])
                        for x in callable_rows])
+
+
+# ---- Chanukah campaign: Otzar HaSfarim (campaign.py) -------------------------------
+# Hebrew only. Reached before sign-in: everyone, at any hour, except avrechim in kollel hours.
+
+CAMP = {
+    "welcome": "שלום וברכה, וחנוכה שמח. הגעתם לקמפיין מוסיף והולך של אוצר הספרים נחלת אבות",
+    "menu": "להסבר על המבצע הקישו 1. לשמיעת מצב הקמפיין הקישו 2. להקדשת ספר לפי מספר הספר בקטלוג הקישו 3. "
+            "לשמיעת הקטלוג הקישו 4",
+    "menu_emp": "לתפריט הכולל הקישו כוכבית",
+    "menu_other": "לאברכי הכולל, לכניסה למערכת הקישו כוכבית",
+    "ask_sku": "הקישו את מספר הספר בקטלוג, ארבע ספרות",
+    "no_book": "אין בקטלוג ספר עם המספר הזה",
+    "taken": "הספר הזה כבר הוקדש. נשמח אם תבחרו ספר אחר",
+    "chosen": "בחרתם ב{title}, מעמוד {page}. מחירו {price} שקלים. בהקדשה תשלמו {pay} שקלים. במוצאי חנוכה תיקבע "
+              "ההנחה הסופית של העמוד, וההפרש יוחזר לכרטיס שלכם. לאישור הקישו 1. לבחירת ספר אחר הקישו 2",
+    "record": "אחרי הצליל, אמרו את נוסח ההקדשה שיופיע על הספר, ובסיום הקישו סולמית",
+    "to_pay": "כעת תועברו לתשלום בכרטיס אשראי, דרך נדרים פלוס",
+    "paid": "תודה רבה. הספר הוקדש על שמכם. ככל שיתמלאו עמודים, ההנחה תגדל וההפרש יוחזר לכם. ספרו לחברים",
+    "pledge": "תודה רבה. ההקדשה נרשמה, והנהלת הכולל תיצור אתכם קשר לתשלום",
+    "cancelled": "התשלום בוטל, והספר לא הוקדש",
+    "failed": "התשלום לא הצליח, והספר לא הוקדש. אפשר לנסות שוב",
+    "unclear": "לא קיבלנו אישור על התשלום. הנהלת הכולל תבדוק ותעדכן אתכם",
+    "after": "להקדשת ספר נוסף הקישו 1. לתפריט הקמפיין הקישו 2",
+    "no_catalog": "הקטלוג עוד לא הועלה. אפשר לחזור מאוחר יותר",
+    "ask_page": "הקישו את מספר העמוד, מ 1 עד {n}",
+    "page_head": "עמוד {page}. ההנחה בעמוד הזה כרגע {disc} אחוז",
+    "page_book": "ספר {sku}, {title}, {price} שקלים, {state}",
+    "page_menu": "לשמיעה חוזרת הקישו 1. לעמוד הבא הקישו 2. להקדשת ספר הקישו 3. לתפריט הקמפיין הקישו 0",
+}
+
+
+def _pc(x):
+    v = round(x * 100, 1)
+    return str(int(v)) if v == int(v) else str(v)
+
+
+def camp_menu(r):
+    known = r.s["data"].get("camp_emp")
+    txt = CAMP["menu"] + ". " + (CAMP["menu_emp"] if known else CAMP["menu_other"])
+    r.ask("camp_choice", txt, allowed=["1", "2", "3", "4", "*"], timeout=10)
+
+
+@step
+def camp_choice(r, answer):
+    if answer == "*":
+        known = r.s["data"].get("camp_emp")
+        with db.connect() as c:
+            emp = c.execute("SELECT * FROM employees WHERE id=? AND active=1", (known,)).fetchone() if known else None
+        if emp:
+            return sign_in(r, emp, own_phone=True)
+        return ask_phone(r)
+    if answer == "1":
+        r.say(camp_explain())
+    elif answer == "2":
+        r.say(camp_status())
+    elif answer == "3":
+        return camp_ask_sku(r)
+    elif answer == "4":
+        return camp_catalog(r)
+    camp_menu(r)
+
+
+def camp_explain():
+    n_pages = len(campaign.pages())
+    base, step_, target = campaign.pct("campaign_base"), campaign.pct("campaign_step"), campaign.pct("campaign_target")
+    counts = {x["books"] for x in campaign.summary()}
+    per = f"ובכל עמוד {counts.pop()} ספרים להקדשה" if len(counts) == 1 else "ובכל עמוד כמה ספרים להקדשה"
+    pages_txt = f"בקטלוג {n_pages} עמודים, {per}. " if n_pages else ""
+    return ("בית הלל אומרים מוסיף והולך, ובית שמאי אומרים פוחת והולך, ואצלנו הם נפגשים. " + pages_txt +
+            f"על כל ספר שתקדישו, נשלים אנחנו חלק מהמחיר. בעמוד הראשון אנחנו משלימים {_pc(base)} אחוז. "
+            f"כל עמוד שיוקדשו בו {_pc(target)} אחוז מהספרים, מוסיף עוד {_pc(step_)} אחוז לכל העמודים שאחריו. "
+            f"אפשר להקדיש כל ספר מכל עמוד, בכל יום מימי החנוכה. בהקדשה משלמים את מחיר הספר פחות {_pc(base)} אחוז. "
+            "במוצאי חנוכה נקבעת ההנחה הסופית של כל עמוד, וההפרש מוחזר לכרטיס. הסכום יכול רק לרדת")
+
+
+def camp_status():
+    rows = campaign.summary()
+    if not rows:
+        return CAMP["no_catalog"]
+    done, total = sum(x["done"] for x in rows), sum(x["books"] for x in rows)
+    out = [f"עד עכשיו הוקדשו {done} ספרים מתוך {total}"]
+    f = campaign.focus_page(rows)
+    if f:
+        left = f["need"] - f["done"]
+        out.append(f"בעמוד {f['page']} הוקדשו {f['done']} מתוך {f['books']} ספרים. עוד {left} "
+                   f"{'ספר' if left == 1 else 'ספרים'}, וכל העמודים שאחריו עולים בעוד "
+                   f"{_pc(campaign.pct('campaign_step'))} אחוז הנחה")
+    full = [str(x["page"]) for x in rows if x["filled"]]
+    if full and len(full) == len(rows):
+        out.append("כל העמודים התמלאו")
+    elif full:
+        out.append(("העמוד שכבר התמלא: " if len(full) == 1 else "עמודים שכבר התמלאו: ") + ", ".join(full))
+    return ". ".join(out)
+
+
+def camp_ask_sku(r):
+    if not campaign.books():
+        r.say(CAMP["no_catalog"])
+        return camp_menu(r)
+    r.ask("camp_sku", CAMP["ask_sku"], digits=4, min_digits=4, timeout=10)
+
+
+@step
+def camp_sku(r, answer):
+    a = (answer or "").replace("Digits-", "")
+    if "*" in a or a == "0":
+        return camp_menu(r)
+    b = campaign.book(int(a)) if a.isdigit() else None
+    if not b:
+        r.say(CAMP["no_book"])
+        return camp_ask_sku(r)
+    if campaign.taken(b["sku"]):
+        r.say(CAMP["taken"])
+        return camp_ask_sku(r)
+    r.ask("camp_confirm", CAMP["chosen"].format(title=b["title"], page=b["page"], price=campaign.money(b["price"]),
+                                                 pay=campaign.pay_now(b)),
+          allowed=["1", "2"], sku=b["sku"])
+
+
+@step
+def camp_confirm(r, answer, sku):
+    if answer == "1":
+        name = f"camp{db.now().strftime('%Y%m%d%H%M%S')}_{sku}"
+        return r.record("camp_recorded", CAMP["record"], name, sku=sku)
+    if answer == "2":
+        return camp_ask_sku(r)
+    camp_menu(r)
+
+
+@step
+def camp_recorded(r, answer, sku):
+    rec = recording_path(answer) if answer and answer not in ("None", "0") else None
+    did = campaign.hold(sku, r.s["data"].get("caller"), r.s["data"].get("camp_emp"), rec,
+                        status="paying" if campaign.ready() else "pledge")
+    if not did:
+        r.say(CAMP["taken"])
+        return camp_ask_sku(r)
+    if not campaign.ready():
+        r.say(CAMP["pledge"])
+        return r.ask("camp_after", CAMP["after"], allowed=["1", "2"])
+    b = campaign.book(sku)
+    r.s["data"]["camp_paying"] = did
+    r.say(CAMP["to_pay"])
+    r.action = campaign.card_command(campaign.pay_now(b))
+    r.s["data"]["await"] = {"name": "CreditCard_CODE", "step": "camp_paid", "ctx": {"did": did}}
+    r.s["data"]["last_action"] = r.action
+
+
+@step
+def camp_paid(r, answer, did):
+    r.s["data"]["camp_paying"] = None
+    if answer is None:
+        campaign.unclear_if_paying(did)
+        r.say(CAMP["unclear"])
+    elif campaign.payment_result(did, answer, value("CreditCard_All")):
+        r.say(CAMP["paid"])
+    else:
+        r.say(CAMP["cancelled"] if answer == "GoBack" else CAMP["failed"])
+    r.ask("camp_after", CAMP["after"], allowed=["1", "2"])
+
+
+@step
+def camp_after(r, answer):
+    if answer == "1":
+        return camp_ask_sku(r)
+    camp_menu(r)
+
+
+def camp_catalog(r):
+    ps = campaign.pages()
+    if not ps:
+        r.say(CAMP["no_catalog"])
+        return camp_menu(r)
+    if len(ps) == 1:
+        return camp_page(r, ps[0])
+    r.ask("camp_page_pick", CAMP["ask_page"].format(n=ps[-1]), digits=1 if ps[-1] < 10 else None, timeout=10)
+
+
+@step
+def camp_page_pick(r, answer):
+    a = (answer or "").replace("Digits-", "").strip("#")
+    if not a.isdigit() or int(a) not in campaign.pages():
+        if a in ("0", "*") or "*" in a:
+            return camp_menu(r)
+        r.say(r.t("invalid"))
+        return camp_catalog(r)
+    camp_page(r, int(a))
+
+
+def camp_page(r, page):
+    rows = campaign.summary()
+    done = campaign.dedicated_skus()
+    r.say(CAMP["page_head"].format(page=page, disc=_pc(campaign.discount_of_page(page, rows))))
+    for b in campaign.books():
+        if b["page"] == page:
+            r.say(CAMP["page_book"].format(sku=campaign.sku_digits(b["sku"]), title=b["title"],
+                                           price=campaign.money(b["price"]),
+                                           state="הוקדש" if b["sku"] in done else "פנוי להקדשה"))
+    r.ask("camp_page_menu", CAMP["page_menu"], allowed=["1", "2", "3", "0"], page=page)
+
+
+@step
+def camp_page_menu(r, answer, page):
+    if answer == "1":
+        return camp_page(r, page)
+    if answer == "2":
+        nxt = [p for p in campaign.pages() if p > page]
+        return camp_page(r, nxt[0]) if nxt else camp_catalog(r)
+    if answer == "3":
+        return camp_ask_sku(r)
+    camp_menu(r)

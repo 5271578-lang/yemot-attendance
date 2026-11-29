@@ -17,6 +17,7 @@ import importer
 import moreshet
 import tefila
 import trips
+import campaign
 import base64
 import json
 import secrets
@@ -112,7 +113,7 @@ input,select,textarea{padding:5px;margin:3px 0 3px 6px;font-family:inherit}butto
 <a href="{{ url_for('admin.horaah_guide') }}">הוראות</a>{% else %}<a href="{{ url_for('admin.payroll') }}">כולל חצות</a><a href="{{ url_for('admin.day_payroll') }}">כולל הוראה</a>
 <a href="{{ url_for('admin.employees', k='night') }}">אברכי חצות</a><a href="{{ url_for('admin.employees', k='day') }}">אברכי הוראה</a><a href="{{ url_for('admin.corrections') }}">תיקונים</a>
 <a href="{{ url_for('admin.messages') }}">הודעות</a><a href="{{ url_for('admin.shuttles') }}">הסעות</a>
-<a href="{{ url_for('admin.import_page') }}">ייבוא</a><a href="{{ url_for('admin.registrations') }}">הרשמות</a><a href="{{ url_for('admin.tefila_page') }}">תפלה בכח</a><a href="{{ url_for('admin.gifts_page') }}">בונוסים</a><a href="{{ url_for('admin.moreshet_page') }}">מורשת הנחל</a><a href="{{ url_for('admin.requests_page') }}">בקשות</a><a href="{{ url_for('admin.horaah_guide') }}">הוראות להוראה</a>{% endif %}</nav>
+<a href="{{ url_for('admin.import_page') }}">ייבוא</a><a href="{{ url_for('admin.registrations') }}">הרשמות</a><a href="{{ url_for('admin.campaign_page') }}">אוצר הספרים</a><a href="{{ url_for('admin.tefila_page') }}">תפלה בכח</a><a href="{{ url_for('admin.gifts_page') }}">בונוסים</a><a href="{{ url_for('admin.moreshet_page') }}">מורשת הנחל</a><a href="{{ url_for('admin.requests_page') }}">בקשות</a><a href="{{ url_for('admin.horaah_guide') }}">הוראות להוראה</a>{% endif %}</nav>
 <main>{% block body %}{% endblock %}</main></body></html>"""
 
 
@@ -1389,3 +1390,141 @@ def send_day_report():
     ok, info = report.send_day(hy, hm)
     msg = "הסיכום נשלח במייל." if ok else f"לא נשלח: {info}"
     return redirect(url_for("admin.day_payroll", hy=hy, hm=hm, msg=msg))
+
+
+# ---- Chanukah campaign: Otzar HaSfarim (campaign.py) ---------------------------------
+
+CAMP_STATUS = {"paying": "בתשלום כרגע", "paid": "שולם", "check": "לבדוק בנדרים פלוס", "pledge": "התחייבות - לגבות",
+               "failed": "התשלום נכשל", "cancelled": "בוטל"}
+
+
+@bp.route("/campaign", methods=["GET", "POST"])
+def campaign_page():
+    if request.method == "POST":
+        f = request.form
+        if f.get("settings"):
+            for k in campaign.DEFAULTS:
+                v = (f.get(k) or "").strip()
+                if v:
+                    if k in ("campaign_start", "campaign_end"):
+                        datetime.fromisoformat(v)
+                    elif k != "campaign_title":
+                        float(v)
+                    db.set_setting(k, v)
+            return redirect(url_for("admin.campaign_page", msg="ההגדרות נשמרו"))
+        up = request.files.get("file")
+        if up and up.filename:
+            import tempfile
+            ext = ".xlsx" if up.filename.lower().endswith((".xlsx", ".xlsm")) else ".csv"
+            path = os.path.join(tempfile.mkdtemp(), "catalog" + ext)
+            up.save(path)
+            rows, warns = campaign.read_catalog_file(path)
+            if rows:
+                campaign.replace_catalog(rows)
+            msg = f"נקלטו {len(rows)} ספרים" + (" · " + " · ".join(warns[:15]) if warns else "")
+            return redirect(url_for("admin.campaign_page", msg=msg))
+        if f.get("manual"):
+            sku = int(f["sku"])
+            b = campaign.book(sku)
+            if not b:
+                return redirect(url_for("admin.campaign_page", msg=f"אין ספר {sku} בקטלוג"))
+            if campaign.taken(sku):
+                return redirect(url_for("admin.campaign_page", msg=f"ספר {sku} כבר הוקדש"))
+            paid = float(f.get("paid") or campaign.pay_now(b))
+            campaign.add_manual(sku, f.get("donor", "").strip(), f.get("phone", "").strip(), paid, f.get("note", "").strip())
+            return redirect(url_for("admin.campaign_page", msg=f"נרשמה הקדשה לספר {sku}"))
+        did = int(f.get("did") or 0)
+        act = f.get("act")
+        if did and act in ("paid", "cancelled", "pledge"):
+            campaign.set_status(did, act, note="עודכן ידנית")
+        elif did and act in ("refunded", "unrefunded"):
+            campaign.mark_refunded(did, act == "refunded")
+        return redirect(url_for("admin.campaign_page"))
+    rows = campaign.summary()
+    done = campaign.dedicated_skus()
+    refunds = {x["d"]["id"]: x for x in campaign.refunds()}
+    ded = campaign.dedications()
+    totals = {"value": sum(r["value"] for r in rows), "final": sum(r["final"] for r in rows),
+              "matching": sum(r["matching"] for r in rows),
+              "paid": sum((d["paid"] or 0) for d in ded if d["status"] == "paid"),
+              "refund": sum(x["refund"] for x in refunds.values() if x["d"]["status"] == "paid" and not x["d"]["refunded_at"])}
+    body = """<h1>אוצר הספרים · קמפיין מוסיף והולך</h1>
+{% if msg %}<p class="box"><b>{{ msg }}</b></p>{% endif %}
+<p>{% if active %}<b>הקמפיין פעיל עכשיו</b>: כל מי שמתקשר מגיע לשלוחת המבצע. אברכים בשעות הכולל מגיעים לכולל.{% else %}<span class="muted">הקמפיין לא פעיל עכשיו (הקו רגיל).</span>{% endif %}
+{% if not ready %}<br><span class="warn">נדרים פלוס עוד לא מחובר (חסר NEDARIM_MOSAD בשרת): הקדשה בקו נרשמת כהתחייבות, בלי תשלום.</span>{% endif %}</p>
+<div class="box"><form method="post"><input type="hidden" name="settings" value="1">
+<b>הגדרות</b><br>מתחיל <input name="campaign_start" value="{{ s.campaign_start }}" class="num" size="16">
+עד <input name="campaign_end" value="{{ s.campaign_end }}" class="num" size="16"> <span class="muted">(שנה-חודש-יום ושעה, למשל 2026-12-04T00:00)</span><br>
+הנחה בעמוד הראשון <input name="campaign_base" value="{{ s.campaign_base }}" size="3">%
+· תוספת לכל עמוד שהתמלא <input name="campaign_step" value="{{ s.campaign_step }}" size="3">%
+· יעד מילוי עמוד <input name="campaign_target" value="{{ s.campaign_target }}" size="3">%
+<input type="hidden" name="campaign_title" value="{{ s.campaign_title }}"> <button>שמירה</button></form></div>
+<div class="box"><form method="post" enctype="multipart/form-data"><b>קטלוג</b>: העלאת קובץ אקסל (גיליון "קטלוג") או CSV, עם העמודות עמוד, מס' בעמוד, שם הספר, מחיר מלא.
+המק"ט מחושב לבד: (עמוד + 10) × 100 + מס' בעמוד.<br><input type="file" name="file" accept=".xlsx,.csv"> <button>העלאה (מחליף את הקטלוג)</button>
+· <a href="{{ url_for('admin.campaign_xlsx') }}">הורדת הכל לאקסל</a></form>
+<span class="muted">הקדשות שכבר נרשמו נשארות לפי המק"ט גם כשמעלים קטלוג מעודכן.</span></div>
+<h2>עמודים</h2><div class="wrap"><table><tr><th>עמוד</th><th>ספרים</th><th>הוקדשו</th><th>יעד</th><th>התמלא</th><th>הנחה כרגע</th><th>הנחה מקסימלית</th><th>שווי שהוקדש</th><th>חיוב סופי</th><th>מצ'ינג</th></tr>
+{% for r in rows %}<tr><td>{{ r.page }}</td><td>{{ r.books }}</td><td>{{ r.done }}</td><td>{{ r.need }}</td><td>{{ 'כן' if r.filled else '' }}</td>
+<td>{{ (r.discount*100)|round(1) }}%</td><td class="muted">{{ (r.max_discount*100)|round(1) }}%</td><td>{{ r.value|round|int }}</td><td>{{ r.final }}</td><td>{{ r.matching|round|int }}</td></tr>
+{% else %}<tr><td colspan="10" class="warn">עוד לא הועלה קטלוג</td></tr>{% endfor %}
+{% if rows %}<tr><th>סה"כ</th><th>{{ rows|sum(attribute='books') }}</th><th>{{ rows|sum(attribute='done') }}</th><th></th><th></th><th></th><th></th><th>{{ t.value|round|int }}</th><th>{{ t.final }}</th><th>{{ t.matching|round|int }}</th></tr>{% endif %}</table></div>
+<p>שולם בקו עד עכשיו: <b>{{ t.paid|round|int }}</b> ₪ · להחזיר לתורמים לפי המצב כרגע: <b>{{ t.refund }}</b> ₪ <span class="muted">(ההחזר הסופי נקבע במוצאי חנוכה)</span></p>
+<h2>הקדשות</h2><div class="wrap"><table><tr><th>מק"ט</th><th>ספר</th><th>תורם</th><th>טלפון</th><th>מצב</th><th>שולם</th><th>סופי</th><th>להחזיר</th><th>הקלטה</th><th>זמן</th><th></th></tr>
+{% for d in ded %}{% set x = refunds.get(d.id) %}<tr><td class="num">{{ d.sku }}</td><td>{{ d.title or '?' }}</td><td>{{ d.donor or d.emp_name or '' }}</td><td class="num">{{ d.phone or '' }}</td>
+<td class="{{ 'warn' if d.status in ('check','pledge') else '' }}">{{ st.get(d.status, d.status) }}{% if d.code and d.code != 'manual' %} <span class="muted num">({{ d.code }})</span>{% endif %}</td>
+<td>{{ (d.paid or 0)|round|int }}</td><td>{{ x.final if x else '' }}</td><td>{% if x and d.status == 'paid' %}{{ x.refund }}{% if d.refunded_at %} ✓ הוחזר{% endif %}{% endif %}</td>
+<td class="num muted">{{ d.recording or '' }}</td><td class="num">{{ fmt(d.created_at) }}</td>
+<td><form method="post" style="display:inline"><input type="hidden" name="did" value="{{ d.id }}">
+{% if d.status != 'paid' %}<button name="act" value="paid">שולם</button>{% endif %}
+{% if d.status not in ('cancelled','failed') %}<button name="act" value="cancelled" onclick="return confirm('לבטל את ההקדשה? הספר יחזור להיות פנוי')">ביטול</button>{% endif %}
+{% if d.status == 'paid' and x and x.refund %}<button name="act" value="{{ 'unrefunded' if d.refunded_at else 'refunded' }}">{{ 'לא הוחזר' if d.refunded_at else 'הוחזר' }}</button>{% endif %}</form></td></tr>
+{% else %}<tr><td colspan="11" class="muted">אין עדיין הקדשות</td></tr>{% endfor %}</table></div>
+<div class="box"><form method="post"><input type="hidden" name="manual" value="1"><b>הקדשה ידנית</b> (תרומה שהגיעה שלא דרך הקו):
+מק"ט <input name="sku" size="5" class="num" required> שם התורם <input name="donor"> טלפון <input name="phone" size="11" class="num">
+שולם <input name="paid" size="6" placeholder="אוטומטי"> ₪ הערה <input name="note"> <button>רישום</button></form></div>"""
+    return page(body, rows=rows, ded=ded, refunds=refunds, t=totals, st=CAMP_STATUS, fmt=fmt,
+                s={k: campaign.setting(k) for k in campaign.DEFAULTS}, active=campaign.active(), ready=campaign.ready(),
+                msg=request.args.get("msg"))
+
+
+@bp.route("/campaign.xlsx")
+def campaign_xlsx():
+    import openpyxl
+    wb = openpyxl.Workbook()
+    rows = campaign.summary()
+    disc = {r["page"]: r["discount"] for r in rows}
+    paid = {}
+    for d in campaign.dedications():
+        if d["status"] in ("paid", "pledge", "check"):
+            paid.setdefault(d["sku"], d)
+    ws = wb.active
+    ws.title = "קטלוג"
+    ws.sheet_view.rightToLeft = True
+    ws.append(["עמוד", "מס' בעמוד", 'מק"ט', "שם הספר", "מחיר מלא (₪)", "תשלום בהקדשה (₪)", "הוקדש?", "שם התורם",
+               "טלפון", "מצב", "הנחה כרגע", "חיוב סופי (₪)", "מצ'ינג (₪)"])
+    for b in campaign.books():
+        d = paid.get(b["sku"])
+        fin = campaign.money(b["price"] * (1 - disc[b["page"]]))
+        ws.append([b["page"], b["pos"], b["sku"], b["title"], b["price"], campaign.pay_now(b), "כן" if d else "",
+                   (d["donor"] or d["emp_name"] or "") if d else "", (d["phone"] or "") if d else "",
+                   CAMP_STATUS.get(d["status"], "") if d else "", round(disc[b["page"]], 3),
+                   fin if d else "", (b["price"] - fin) if d else ""])
+    ws2 = wb.create_sheet("סיכום עמודים")
+    ws2.sheet_view.rightToLeft = True
+    ws2.append(["עמוד", "ספרים", "הוקדשו", "יעד", "התמלא?", "עמודים קודמים שהתמלאו", "הנחה", "שווי (₪)",
+                "חיוב סופי (₪)", "מצ'ינג (₪)"])
+    for r in rows:
+        ws2.append([r["page"], r["books"], r["done"], r["need"], "כן" if r["filled"] else "", r["filled_before"],
+                    round(r["discount"], 3), r["value"], r["final"], r["matching"]])
+    ws3 = wb.create_sheet("החזרים")
+    ws3.sheet_view.rightToLeft = True
+    ws3.append(['מק"ט', "שם הספר", "טלפון", "שולם (₪)", "סופי (₪)", "להחזיר (₪)", "הוחזר", "אישור התשלום"])
+    for x in campaign.refunds():
+        d = x["d"]
+        if d["status"] == "paid":
+            ws3.append([d["sku"], d["title"], d["phone"] or "", d["paid"], x["final"], x["refund"],
+                        "כן" if d["refunded_at"] else "", d["details"] or d["code"] or ""])
+    out = io.BytesIO()
+    wb.save(out)
+    return Response(out.getvalue(), mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": "attachment; filename=otzar-hasfarim.xlsx"})

@@ -1,0 +1,326 @@
+"""Chanukah campaign "Mosif VeHolech" for the Otzar HaSfarim: dedicate a book by its catalog number (SKU).
+
+While the campaign is on (settings campaign_start .. campaign_end) every caller reaches the campaign menu first.
+Avrechim are taken to the kollel menu only in kollel hours (when key 1 is open for them); at other hours
+they can press * for their usual menu.
+
+Rules (all set on the admin page "Otzar HaSfarim"):
+  - the catalog is split into pages; SKU = (page + 10) * 100 + place on the page (page 1 = 11xx, page 8 = 18xx)
+  - page discount = base (25%) + step (5%) for every EARLIER page that reached the target (80% dedicated)
+  - at dedication the donor pays the price less the base discount; at the end the final discount of the
+    book's page is known and the difference is returned to him (refund list on the admin page)
+  - the kollel's matching = full price - what the donor finally pays
+
+Payment: the phone system's credit card module with Nedarim Plus (credit_card=nedarim_plus,...).
+The card details are keyed into the phone system and go to Nedarim Plus; they never reach this server.
+"""
+import math
+import os
+from datetime import datetime, timedelta
+
+import db
+
+DEFAULTS = {
+    "campaign_title": "מוסיף והולך - אוצר הספרים",
+    "campaign_start": "2026-12-04T00:00",          # 24 Kislev 5787
+    "campaign_end": "2026-12-12T23:59",            # Zos Chanuka, 2 Teves 5787
+    "campaign_base": "25",
+    "campaign_step": "5",
+    "campaign_target": "80",
+}
+HOLD_MINUTES = 15                                  # a book being paid for is kept for this caller meanwhile
+
+MOSAD = os.environ.get("NEDARIM_MOSAD", "")        # Nedarim Plus institution number
+API_VALID = os.environ.get("NEDARIM_API_VALID", "")
+OK_CODES = {x.strip().upper() for x in os.environ.get("NEDARIM_OK_CODES", "OK,000,0").split(",") if x.strip()}
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS camp_books (
+    sku INTEGER PRIMARY KEY,
+    page INTEGER NOT NULL,
+    pos INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    price REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS camp_dedications (
+    id INTEGER PRIMARY KEY,
+    sku INTEGER NOT NULL,
+    status TEXT NOT NULL,              -- paying | paid | check (unclear, see Nedarim) | pledge (no payment) | failed | cancelled
+    phone TEXT,
+    employee_id INTEGER,
+    donor TEXT,                        -- typed on the admin page (manual dedications)
+    recording TEXT,                    -- the dedication text the donor recorded
+    paid REAL,                         -- what he paid at dedication
+    code TEXT,                         -- the payment answer (CreditCard_CODE)
+    details TEXT,                      -- CreditCard_All
+    created_at TEXT NOT NULL,
+    updated_at TEXT,
+    refunded_at TEXT,
+    note TEXT
+);
+"""
+
+
+def init():
+    with db.connect() as c:
+        c.executescript(SCHEMA)
+
+
+def setting(key):
+    return db.get_setting(key) or DEFAULTS[key]
+
+
+def _dt(key):
+    return datetime.fromisoformat(setting(key)).replace(tzinfo=db.TZ)
+
+
+def start():
+    return _dt("campaign_start")
+
+
+def end():
+    return _dt("campaign_end")
+
+
+def active(now=None):
+    now = now or db.now()
+    return start() <= now <= end()
+
+
+def pct(key):
+    return float(setting(key)) / 100
+
+
+def sku_of(page, pos):
+    return (int(page) + 10) * 100 + int(pos)
+
+
+def sku_digits(sku):
+    """For the speech engine: '1 1 0 3' and not 'one thousand one hundred and three'."""
+    return " ".join(str(sku))
+
+
+# ---- catalog --------------------------------------------------------------
+
+def books():
+    with db.connect() as c:
+        return c.execute("SELECT * FROM camp_books ORDER BY page, pos").fetchall()
+
+
+def book(sku):
+    with db.connect() as c:
+        return c.execute("SELECT * FROM camp_books WHERE sku=?", (sku,)).fetchone()
+
+
+def pages():
+    return sorted({b["page"] for b in books()})
+
+
+def replace_catalog(rows):
+    """rows: (page, pos, title, price). Books already dedicated keep their dedications (by SKU)."""
+    with db.connect() as c:
+        c.execute("DELETE FROM camp_books")
+        c.executemany("INSERT OR REPLACE INTO camp_books(sku, page, pos, title, price) VALUES (?,?,?,?,?)",
+                      [(sku_of(p, n), int(p), int(n), t.strip(), float(pr)) for p, n, t, pr in rows])
+
+
+def read_catalog_file(path):
+    """The 'קטלוג' sheet (or the first sheet) of an .xlsx, or a .csv: columns עמוד, מס' בעמוד, שם הספר, מחיר מלא.
+    Returns (rows, warnings)."""
+    import csv
+    if path.lower().endswith((".xlsx", ".xlsm")):
+        import openpyxl
+        wb = openpyxl.load_workbook(path, data_only=True, read_only=True)
+        ws = wb["קטלוג"] if "קטלוג" in wb.sheetnames else wb.worksheets[0]
+        table = [list(r) for r in ws.iter_rows(values_only=True)]
+    else:
+        with open(path, encoding="utf-8-sig") as f:
+            table = list(csv.reader(f))
+    head = None
+    for i, r in enumerate(table):
+        names = [str(x or "").strip() for x in r]
+        if any(n == "עמוד" for n in names) and any("שם" in n for n in names):
+            head = i
+            break
+    if head is None:
+        return [], ["לא נמצאה שורת כותרות (עמוד, מס' בעמוד, שם הספר, מחיר מלא)"]
+    names = [str(x or "").strip() for x in table[head]]
+
+    def col(*keys):
+        return next((i for i, n in enumerate(names) if any(k in n for k in keys)), None)
+    cp, cn, ct, cpr = col("עמוד"), col("מס' בעמוד", "מס׳ בעמוד", "מספר בעמוד"), col("שם הספר", "שם"), col("מחיר מלא", "מחיר")
+    if cn == cp:
+        cn = next((i for i, n in enumerate(names) if "בעמוד" in n), None)
+    rows, warns, seen = [], [], set()
+    for line, r in enumerate(table[head + 1:], start=head + 2):
+        get = lambda i: r[i] if i is not None and i < len(r) else None   # noqa: E731
+        title, price = str(get(ct) or "").strip(), get(cpr)
+        if not title:
+            continue
+        try:
+            p, n, pr = int(float(get(cp))), int(float(get(cn))), float(str(price).replace(",", "").replace("₪", ""))
+        except (TypeError, ValueError):
+            warns.append(f"שורה {line}: חסר עמוד, מספר או מחיר ({title})")
+            continue
+        if not (1 <= p <= 89 and 1 <= n <= 99) or pr <= 0:
+            warns.append(f"שורה {line}: עמוד 1 עד 89, מספר 1 עד 99 ומחיר חיובי ({title})")
+            continue
+        if "דוגמה" in title:
+            warns.append(f"שורה {line}: ספר לדוגמה, לא נקלט ({title})")
+            continue
+        if (p, n) in seen:
+            warns.append(f"שורה {line}: עמוד {p} מספר {n} כבר מופיע, לא נקלט פעם שנייה")
+            continue
+        seen.add((p, n))
+        rows.append((p, n, title, pr))
+    return rows, warns
+
+
+# ---- dedications ------------------------------------------------------------
+
+def taken(sku, now=None, except_id=None):
+    """Dedicated (paid), or being paid for right now by someone else."""
+    now = now or db.now()
+    with db.connect() as c:
+        for d in c.execute("SELECT * FROM camp_dedications WHERE sku=? AND status IN ('paid','paying','check','pledge')", (sku,)):
+            if d["id"] == except_id:
+                continue
+            if d["status"] != "paying" or db.parse(d["created_at"]) > now - timedelta(minutes=HOLD_MINUTES):
+                return True
+    return False
+
+
+def dedicated_skus():
+    with db.connect() as c:
+        return {r[0] for r in c.execute("SELECT DISTINCT sku FROM camp_dedications WHERE status IN ('paid','pledge')")}
+
+
+def hold(sku, phone, employee_id, recording, status="paying"):
+    """Keep the book for this caller while he pays. Returns the dedication id, or None when it is taken.
+    status 'pledge': no card payment on the line yet (Nedarim Plus not connected) - the office collects it."""
+    if taken(sku):
+        return None
+    b = book(sku)
+    with db.connect() as c:
+        return c.execute("INSERT INTO camp_dedications(sku, status, phone, employee_id, recording, paid, created_at) "
+                         "VALUES (?,?,?,?,?,?,?)", (sku, status, phone, employee_id, recording,
+                                                    pay_now(b), db.now().isoformat())).lastrowid
+
+
+def unclear_if_paying(did):
+    """The call ended (or the answer was lost) while paying: whether it was paid is checked in Nedarim Plus."""
+    with db.connect() as c:
+        c.execute("UPDATE camp_dedications SET status='check', updated_at=? WHERE id=? AND status='paying'",
+                  (db.now().isoformat(), did))
+
+
+def payment_result(did, code, details):
+    """The answer of the phone system's card module. True when paid."""
+    code = (code or "").strip()
+    status = "paid" if code.upper() in OK_CODES else ("cancelled" if code == "GoBack" else "failed")
+    with db.connect() as c:
+        c.execute("UPDATE camp_dedications SET status=?, code=?, details=?, updated_at=? WHERE id=?",
+                  (status, code, details, db.now().isoformat(), did))
+    return status == "paid"
+
+
+def set_status(did, status, note=None):
+    with db.connect() as c:
+        c.execute("UPDATE camp_dedications SET status=?, updated_at=?, note=COALESCE(?, note) WHERE id=?",
+                  (status, db.now().isoformat(), note, did))
+
+
+def add_manual(sku, donor, phone, paid, note=""):
+    with db.connect() as c:
+        return c.execute("INSERT INTO camp_dedications(sku, status, phone, donor, paid, created_at, note, code) "
+                         "VALUES (?,?,?,?,?,?,?,?)", (sku, "paid", phone, donor, paid, db.now().isoformat(),
+                                                      note, "manual")).lastrowid
+
+
+def dedications():
+    with db.connect() as c:
+        return c.execute("SELECT d.*, b.title, b.page, b.price, e.name AS emp_name FROM camp_dedications d "
+                         "LEFT JOIN camp_books b ON b.sku=d.sku LEFT JOIN employees e ON e.id=d.employee_id "
+                         "ORDER BY d.created_at DESC").fetchall()
+
+
+def mark_refunded(did, on=True):
+    with db.connect() as c:
+        c.execute("UPDATE camp_dedications SET refunded_at=? WHERE id=?", (db.now().isoformat() if on else None, did))
+
+
+# ---- the numbers -------------------------------------------------------------
+
+def money(x):
+    return int(x + 0.5)                       # whole shekels, half up
+
+
+def pay_now(b):
+    """What the donor pays when he dedicates: the price less the base discount."""
+    return money(b["price"] * (1 - pct("campaign_base")))
+
+
+def summary():
+    """Per page: books, dedicated, filled, discount, and totals. Also the final amount of each dedication."""
+    base, step, target = pct("campaign_base"), pct("campaign_step"), pct("campaign_target")
+    done = dedicated_skus()
+    by_page = {}
+    for b in books():
+        by_page.setdefault(b["page"], []).append(b)
+    out, filled_before = [], 0
+    for p in sorted(by_page):
+        bs = by_page[p]
+        n_done = sum(1 for b in bs if b["sku"] in done)
+        need = math.ceil(len(bs) * target - 1e-9)               # books needed for the target
+        disc = base + step * filled_before
+        value = sum(b["price"] for b in bs if b["sku"] in done)
+        final = sum(money(b["price"] * (1 - disc)) for b in bs if b["sku"] in done)
+        out.append({"page": p, "books": len(bs), "done": n_done, "need": need, "filled": bs and n_done >= need,
+                    "filled_before": filled_before, "discount": disc, "value": value, "final": final,
+                    "matching": value - final, "max_discount": None})
+        if bs and n_done >= need:
+            filled_before += 1
+    for i, row in enumerate(out):
+        row["max_discount"] = base + step * i
+    return out
+
+
+def discount_of_page(page, rows=None):
+    rows = rows or summary()
+    return next((r["discount"] for r in rows if r["page"] == page), pct("campaign_base"))
+
+
+def final_amount(b, rows=None):
+    return money(b["price"] * (1 - discount_of_page(b["page"], rows)))
+
+
+def refunds():
+    """Paid dedications with the amount to return (paid at dedication - final amount)."""
+    rows = summary()
+    out = []
+    for d in dedications():
+        if d["status"] not in ("paid", "pledge") or d["price"] is None:
+            continue
+        fin = final_amount(d, rows)
+        out.append({"d": d, "final": fin, "refund": max(0, (d["paid"] or 0) - fin)})
+    return out
+
+
+def focus_page(rows=None):
+    """The first page that has not reached its target yet (what the status message talks about)."""
+    rows = rows or summary()
+    return next((r for r in rows if r["books"] and not r["filled"]), None)
+
+
+# ---- the card module ----------------------------------------------------------
+
+def card_command(amount):
+    """credit_card=<company>,<sum>,<register no.>,<max payments>,<currency>,<pelecard type>,<user>,<terminal>,
+    <password>,<full answer>,<enter phone>,<name by speech>,<no ask>,<token>,<GoBack>"""
+    fields = ["nedarim_plus", str(int(amount)), "", "1", "1", "", "", MOSAD, API_VALID, "all", "", "", "", "",
+              "GoBack"]
+    return "credit_card=" + ",".join(fields)
+
+
+def ready():
+    return bool(MOSAD)
