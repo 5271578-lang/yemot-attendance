@@ -22,8 +22,8 @@ import db
 
 DEFAULTS = {
     "campaign_title": "מוסיף והולך - אוצר הספרים",
-    "campaign_start": "2026-12-05T18:00",          # Motzaei Shabbos, 25 Kislev 5787
-    "campaign_end": "2026-12-11T13:00",            # Friday 1 Teves, before Shabbos
+    "campaign_start": "2026-12-04T08:00",          # Friday morning, 24 Kislev 5787
+    "campaign_end": "2026-12-14T12:00",            # Monday noon after Chanuka, 4 Teves 5787
     "campaign_base": "25",
     "campaign_step": "5",
     "campaign_target": "80",
