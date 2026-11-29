@@ -46,7 +46,7 @@ def seed():
     at(2026, 11, 17, 2, 20)
     with db.connect() as c:
         c.execute("DELETE FROM settings WHERE key LIKE 'line_exp%' OR key LIKE 'money_%' OR key LIKE 'bonuses_%' OR key LIKE 'family_%' OR key LIKE 'campaign_%'")
-        c.execute("DELETE FROM settings WHERE key='campaign_test_until'")
+        c.execute("DELETE FROM settings WHERE key IN ('campaign_test_until', 'campaign_test_price', 'ivr_last_error', 'camp_debug')")
         c.execute("INSERT INTO settings(key, value) VALUES ('campaign_end', '2000-01-01T00:00')")   # off unless a test sets it
         c.execute("DELETE FROM camp_dedications")
         c.execute("DELETE FROM camp_books")
@@ -2019,7 +2019,7 @@ def test_campaign_dedication_and_payment(monkeypatch):
     c2.start(); c2.press("3")
     assert "כבר הוקדש" in c2.press("1203")
     c.values["CreditCard_CODE"] = "OK"
-    c.values["CreditCard_All"] = "OK.123"
+    c.values["CreditCard_All"] = "OK#123"
     t = c._send()
     assert "הספר הוקדש על שמכם" in t
     d = [x for x in campaign.dedications() if x["sku"] == 1203][0]
@@ -2069,11 +2069,14 @@ def test_campaign_trial_for_managers(monkeypatch):
     c = Call("0501111111")                                              # a manager: the campaign
     assert "מוסיף והולך" in c.start()
     c.press("3")
-    assert "ספר ניסיון" in c.press("9999") and "תשלמו 2 שקלים" in c.last
+    assert "ספר ניסיון" in c.press("9999") and "תשלמו 3 שקלים" in c.last
     c.press("1")
-    assert "credit_card=nedarim_plus,2," in c.press("/8/t.wav")
+    assert "credit_card=nedarim_plus,3," in c.press("/8/t.wav")
     c.values["CreditCard_CODE"] = "OK"
+    c.values["CreditCard_All"] = "OK#66010589#83577789#2005##334038296###0556736161##3.00#1#29/11/2026 17:44:58#0731513#0931#רגיל"
     assert "הוקדש על שמכם" in c._send()
+    assert "אישור 0731513 · כרטיס 0931 · 3.00" in client.get("/admin/campaign", headers=AUTH).get_data(as_text=True)
+    assert campaign.payment_result(campaign.dedications()[0]["id"], "OK", "Error#duplicate") is False
     assert "ספר ניסיון" in client.get("/admin/campaign", headers=AUTH).get_data(as_text=True)
     client.post("/admin/campaign", headers=AUTH, data={"test": "end"})
     assert not campaign.dedications() and not campaign.books()

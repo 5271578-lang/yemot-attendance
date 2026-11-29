@@ -213,6 +213,8 @@ def _camp_log(call_id, reply=None):
         vals = {k: request.values.getlist(k)[-1] for k in request.values if k not in ("key",)}
         log.append({"t": db.now().strftime("%H:%M:%S"), "call": call_id[-6:], "in": vals})
     else:
+        if campaign.API_VALID:
+            reply = reply.replace(campaign.API_VALID, "***")        # never show the Nedarim password
         log.append({"t": db.now().strftime("%H:%M:%S"), "call": call_id[-6:], "out": reply[:400]})
     db.set_setting("camp_debug", json.dumps(log[-40:], ensure_ascii=False))
 

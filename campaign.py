@@ -120,9 +120,12 @@ def test_running(now=None):
 def start_test():
     """A trial for managers only: the campaign menu for them for half an hour, with one book at 2 shekels."""
     db.set_setting("campaign_test_until", (db.now() + timedelta(minutes=TEST_MINUTES)).isoformat())
+    # a different sum every trial: Nedarim Plus refuses the same sum from the same card on the same day
+    price = int(db.get_setting("campaign_test_price") or 1) % 8 + 2          # 2..9
+    db.set_setting("campaign_test_price", price)
     with db.connect() as c:
         c.execute("INSERT OR REPLACE INTO camp_books(sku, page, pos, title, price) VALUES (?,?,?,?,?)",
-                  (TEST_SKU, 89, 99, "ספר ניסיון", 2))
+                  (TEST_SKU, 89, 99, "ספר ניסיון", price * 4 / 3))
 
 
 def end_test():
@@ -258,6 +261,9 @@ def payment_result(did, code, details):
     """The answer of the phone system's card module. True when paid."""
     code = (code or "").strip()
     status = "paid" if code.upper() in OK_CODES else ("cancelled" if code == "GoBack" else "failed")
+    first = (details or "").split("#")[0].strip().upper()
+    if status == "paid" and details and first not in OK_CODES:     # Nedarim's own answer says it was not approved
+        status = "failed"
     with db.connect() as c:
         c.execute("UPDATE camp_dedications SET status=?, code=?, details=?, updated_at=? WHERE id=?",
                   (status, code, details, db.now().isoformat(), did))
@@ -364,3 +370,11 @@ def card_command(amount):
 
 def ready():
     return bool(MOSAD)
+
+
+def approval(details):
+    """Nedarim Plus answer (CreditCard_All, '#'-separated): the approval number and the card's last digits."""
+    f = (details or "").split("#")
+    if len(f) > 14 and f[0].strip().upper() == "OK":
+        return f"אישור {f[13]} · כרטיס {f[14]} · {f[10]} ₪"
+    return ""

@@ -1435,7 +1435,7 @@ def campaign_page():
             return redirect(url_for("admin.campaign_page", msg=f"נרשמה הקדשה לספר {sku}"))
         if f.get("test") == "start":
             campaign.start_test()
-            return redirect(url_for("admin.campaign_page", msg="הניסיון התחיל: חצי שעה, רק למנהלים. מתקשרים לקו, מקישים 3 ואת המק\"ט 9999"))
+            return redirect(url_for("admin.campaign_page", msg="הניסיון התחיל: חצי שעה, רק למנהלים. מתקשרים לקו, מקישים 3 ואת המק\"ט 9999. הסכום הפעם: " + db.get_setting("campaign_test_price") + " ₪"))
         if f.get("test") == "end":
             campaign.end_test()
             return redirect(url_for("admin.campaign_page", msg="הניסיון הסתיים, ספר הניסיון וההקדשות שלו נמחקו"))
@@ -1459,8 +1459,8 @@ def campaign_page():
 <p>{% if active %}<b>הקמפיין פעיל עכשיו</b>: כל מי שמתקשר מגיע לשלוחת המבצע. אברכים בשעות הכולל מגיעים לכולל.{% else %}<span class="muted">הקמפיין לא פעיל עכשיו (הקו רגיל).</span>{% endif %}
 {% if not ready %}<br><span class="warn">נדרים פלוס עוד לא מחובר (חסר NEDARIM_MOSAD בשרת): הקדשה בקו נרשמת כהתחייבות, בלי תשלום.</span>{% endif %}</p>
 <div class="box"><form method="post" style="display:inline"><b>ניסיון</b>:
-{% if testing %}<span class="warn">ניסיון פעיל עד {{ test_until }}</span> – מנהלים שמתקשרים מגיעים לתפריט המבצע. ספר ניסיון: מק"ט 9999, 2 ₪.
-<button name="test" value="end">סיום הניסיון ומחיקתו</button>{% else %}חצי שעה של תפריט המבצע למנהלים בלבד, עם ספר ניסיון ב-2 ₪ (מק"ט 9999), לבדיקת התשלום.
+{% if testing %}<span class="warn">ניסיון פעיל עד {{ test_until }}</span> – מנהלים שמתקשרים מגיעים לתפריט המבצע. ספר ניסיון: מק"ט 9999, {{ test_price }} ₪.
+<button name="test" value="end">סיום הניסיון ומחיקתו</button>{% else %}חצי שעה של תפריט המבצע למנהלים בלבד, עם ספר ניסיון בכמה שקלים (מק"ט 9999, סכום אחר בכל ניסיון), לבדיקת התשלום.
 <button name="test" value="start">התחלת ניסיון</button>{% endif %}</form></div>
 <div class="box"><form method="post"><input type="hidden" name="settings" value="1">
 <b>הגדרות</b><br>מתחיל <input name="campaign_start" value="{{ s.campaign_start }}" class="num" size="16">
@@ -1481,7 +1481,8 @@ def campaign_page():
 <p>שולם בקו עד עכשיו: <b>{{ t.paid|round|int }}</b> ₪ · להחזיר לתורמים לפי המצב כרגע: <b>{{ t.refund }}</b> ₪ <span class="muted">(ההחזר הסופי נקבע במוצאי חנוכה)</span></p>
 <h2>הקדשות</h2><div class="wrap"><table><tr><th>מק"ט</th><th>ספר</th><th>תורם</th><th>טלפון</th><th>מצב</th><th>שולם</th><th>סופי</th><th>להחזיר</th><th>הקלטה</th><th>זמן</th><th></th></tr>
 {% for d in ded %}{% set x = refunds.get(d.id) %}<tr><td class="num">{{ d.sku }}</td><td>{{ d.title or '?' }}</td><td>{{ d.donor or d.emp_name or '' }}</td><td class="num">{{ d.phone or '' }}</td>
-<td class="{{ 'warn' if d.status in ('check','pledge') else '' }}">{{ st.get(d.status, d.status) }}{% if d.code and d.code != 'manual' %} <span class="muted num">({{ d.code }})</span>{% endif %}</td>
+<td class="{{ 'warn' if d.status in ('check','pledge') else '' }}">{{ st.get(d.status, d.status) }}{% if d.code and d.code != 'manual' %} <span class="muted num">({{ d.code }})</span>{% endif %}
+{% if d.details %}<br><span class="muted" style="font-size:12px">{{ approval(d.details) or d.details[:60] }}</span>{% endif %}</td>
 <td>{{ (d.paid or 0)|round|int }}</td><td>{{ x.final if x else '' }}</td><td>{% if x and d.status == 'paid' %}{{ x.refund }}{% if d.refunded_at %} ✓ הוחזר{% endif %}{% endif %}</td>
 <td class="num muted">{{ d.recording or '' }}</td><td class="num">{{ fmt(d.created_at) }}</td>
 <td><form method="post" style="display:inline"><input type="hidden" name="did" value="{{ d.id }}">
@@ -1499,7 +1500,7 @@ def campaign_page():
     return page(body, rows=rows, ded=ded, refunds=refunds, t=totals, st=CAMP_STATUS, fmt=fmt,
                 s={k: campaign.setting(k) for k in campaign.DEFAULTS}, active=campaign.active(), ready=campaign.ready(),
                 debug=json.loads(db.get_setting("camp_debug") or "[]")[::-1], err=db.get_setting("ivr_last_error"),
-                testing=campaign.test_running(), test_until=fmt(db.get_setting("campaign_test_until") or "") if campaign.test_running() else "",
+                approval=campaign.approval, testing=campaign.test_running(), test_price=db.get_setting("campaign_test_price"), test_until=fmt(db.get_setting("campaign_test_until") or "") if campaign.test_running() else "",
                 msg=request.args.get("msg"))
 
 
