@@ -1406,7 +1406,7 @@ def campaign_page():
             for k in campaign.DEFAULTS:
                 v = (f.get(k) or "").strip()
                 if v:
-                    if k in ("campaign_start", "campaign_end"):
+                    if k in ("campaign_start", "campaign_end", "campaign_night1"):
                         datetime.fromisoformat(v)
                     elif k != "campaign_title":
                         float(v)
@@ -1470,17 +1470,19 @@ def campaign_page():
 עד <input name="campaign_end" value="{{ s.campaign_end }}" class="num" size="16"> <span class="muted">(שנה-חודש-יום ושעה, למשל 2026-12-04T00:00)</span><br>
 הנחה בעמוד הראשון <input name="campaign_base" value="{{ s.campaign_base }}" size="3">%
 · תוספת לכל עמוד שהתמלא <input name="campaign_step" value="{{ s.campaign_step }}" size="3">%
-· יעד מילוי עמוד <input name="campaign_target" value="{{ s.campaign_target }}" size="3">%
+· יעד מילוי עמוד <input name="campaign_target" value="{{ s.campaign_target }}" size="3">% (מהספרים או מהשווי, מה שמגיע קודם)
+· הלילה הראשון <input name="campaign_night1" value="{{ s.campaign_night1 }}" class="num" size="10">
 <input type="hidden" name="campaign_title" value="{{ s.campaign_title }}"> <button>שמירה</button></form></div>
 <div class="box"><form method="post" enctype="multipart/form-data"><b>קטלוג</b>: העלאת קובץ אקסל (גיליון "קטלוג") או CSV, עם העמודות עמוד, מס' בעמוד, שם הספר, מחיר מלא.
 המק"ט מחושב לבד: (עמוד + 10) × 100 + מס' בעמוד.<br><input type="file" name="file" accept=".xlsx,.csv"> <button>העלאה (מחליף את הקטלוג)</button>
 · <a href="{{ url_for('admin.campaign_xlsx') }}">הורדת הכל לאקסל</a></form>
 <span class="muted">הקדשות שכבר נרשמו נשארות לפי המק"ט גם כשמעלים קטלוג מעודכן.</span></div>
-<h2>עמודים</h2><div class="wrap"><table><tr><th>עמוד</th><th>ספרים</th><th>הוקדשו</th><th>יעד</th><th>התמלא</th><th>הנחה כרגע</th><th>הנחה מקסימלית</th><th>שווי שהוקדש</th><th>חיוב סופי</th><th>מצ'ינג</th></tr>
-{% for r in rows %}<tr><td>{{ r.page }}</td><td>{{ r.books }}</td><td>{{ r.done }}</td><td>{{ r.need }}</td><td>{{ 'כן' if r.filled else '' }}</td>
+<h2>עמודים</h2><div class="wrap"><table><tr><th>עמוד</th><th>ספרים</th><th>הוקדשו</th><th>יעד ספרים</th><th>שווי שנאסף / יעד</th><th>מזה תרומות</th><th>התמלא</th><th>הנחה כרגע</th><th>הנחה מקסימלית</th><th>שווי שהוקדש</th><th>חיוב סופי</th><th>מצ'ינג</th></tr>
+{% for r in rows %}<tr><td>{{ r.page }}</td><td>{{ r.books }}{% if r.all_books != r.books %} <span class="muted">(+{{ r.all_books - r.books }} לא נספר)</span>{% endif %}</td><td>{{ r.done }}</td><td>{{ r.need }}</td>
+<td>{{ r.got_value|round|int }} / {{ r.need_value|round|int }}</td><td>{{ r.gifts|round|int }}</td><td>{{ 'כן' if r.filled else '' }}</td>
 <td>{{ (r.discount*100)|round(1) }}%</td><td class="muted">{{ (r.max_discount*100)|round(1) }}%</td><td>{{ r.value|round|int }}</td><td>{{ r.final }}</td><td>{{ r.matching|round|int }}</td></tr>
-{% else %}<tr><td colspan="10" class="warn">עוד לא הועלה קטלוג</td></tr>{% endfor %}
-{% if rows %}<tr><th>סה"כ</th><th>{{ rows|sum(attribute='books') }}</th><th>{{ rows|sum(attribute='done') }}</th><th></th><th></th><th></th><th></th><th>{{ t.value|round|int }}</th><th>{{ t.final }}</th><th>{{ t.matching|round|int }}</th></tr>{% endif %}</table></div>
+{% else %}<tr><td colspan="12" class="warn">עוד לא הועלה קטלוג</td></tr>{% endfor %}
+{% if rows %}<tr><th>סה"כ</th><th>{{ rows|sum(attribute='books') }}</th><th>{{ rows|sum(attribute='done') }}</th><th></th><th></th><th>{{ rows|sum(attribute='gifts')|round|int }}</th><th></th><th></th><th></th><th>{{ t.value|round|int }}</th><th>{{ t.final }}</th><th>{{ t.matching|round|int }}</th></tr>{% endif %}</table></div>
 <p>שולם בקו עד עכשיו: <b>{{ t.paid|round|int }}</b> ₪ · להחזיר לתורמים לפי המצב כרגע: <b>{{ t.refund }}</b> ₪ <span class="muted">(ההחזר הסופי נקבע במוצאי חנוכה)</span></p>
 <h2>הודעות מהשלוחה</h2>
 {% if msgs %}<div class="wrap"><table><tr><th>זמן</th><th>טלפון</th><th>אברך</th><th>הקלטה</th><th></th></tr>

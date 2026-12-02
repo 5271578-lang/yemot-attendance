@@ -1941,6 +1941,7 @@ def camp_setup(pages=3, per=10):
 def test_campaign_numbers():
     seed()
     campaign = camp_setup()
+    db.set_setting("campaign_target", "80")
     for n in range(1, 9):                                         # page 1 reaches 80%
         campaign.add_manual(1100 + n, "x", "", 75)
     for n in range(1, 8):                                         # page 2: 7 of 10, not filled
@@ -1970,7 +1971,7 @@ def test_campaign_catalog_file():
     f = os.path.join(tempfile.mkdtemp(), "c.xlsx")
     wb.save(f)
     rows, warns = campaign.read_catalog_file(f)
-    assert rows == [(1, 2, "שולחן ערוך", 300.0), (2, 1, "רמב\"ם", 1200.0)]
+    assert [r[:4] for r in rows] == [(1, 2, "שולחן ערוך", 300.0), (2, 1, "רמב\"ם", 1200.0)]
     assert len(warns) == 2
 
 
@@ -2107,3 +2108,28 @@ def test_campaign_gift_and_message(monkeypatch):
     assert "תרומה כללית" in t and "/8/campmsg1" in t and "180" in t
     client.post("/admin/campaign", headers=AUTH, data={"msg_done": str(m["id"]), "on": "1"})
     assert campaign.messages()[0]["done_at"]
+
+
+def test_campaign_fill_by_value_gifts_and_not_counted():
+    seed()
+    import campaign
+    db.set_setting("campaign_start", "2026-12-04T00:00")
+    db.set_setting("campaign_end", "2026-12-14T12:00")
+    rows = [(1, n, f"B{n}", 100, {"category": "x", "counted": True}) for n in range(1, 9)]
+    rows += [(1, 9, "Zohar", 1825, {"counted": False}), (2, 1, "C", 100, {}), (2, 2, "D", 100, {})]
+    campaign.replace_catalog(rows)
+    r = campaign.summary()
+    assert r[0]["books"] == 8 and r[0]["all_books"] == 9 and r[0]["need"] == 6 and r[0]["need_value"] == 600
+    campaign.add_manual(1109, "z", "", 1369)                     # the Zohar: dedicated, but not counted
+    campaign.add_manual(1101, "a", "", 75)
+    assert not campaign.summary()[0]["filled"]
+    at(2026, 12, 4, 18, 0)                                        # night 1 (from Friday 17:00)
+    campaign.add_gift("050", None, 500, status="paid")
+    r = campaign.summary()
+    assert r[0]["gifts"] == 500 and r[0]["got_value"] == 600 and r[0]["filled"] and round(r[1]["discount"], 2) == 0.30
+    at(2026, 12, 5, 16, 0)                                        # still night 1 until 17:00
+    assert campaign.page_of_time(db.now()) == 1
+    at(2026, 12, 5, 17, 30)                                       # night 2
+    assert campaign.page_of_time(db.now()) == 2
+    at(2026, 12, 14, 10, 0)                                       # after Chanuka: the last page
+    assert campaign.page_of_time(db.now()) == 2

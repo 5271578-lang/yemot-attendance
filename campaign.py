@@ -26,7 +26,8 @@ DEFAULTS = {
     "campaign_end": "2026-12-14T12:00",            # Monday noon after Chanuka, 4 Teves 5787
     "campaign_base": "25",
     "campaign_step": "5",
-    "campaign_target": "80",
+    "campaign_target": "75",
+    "campaign_night1": "2026-12-04",               # the first night of Chanuka (page 1); a day changes at 17:00
 }
 HOLD_MINUTES = 15                                  # a book being paid for is kept for this caller meanwhile
 
@@ -71,9 +72,17 @@ CREATE TABLE IF NOT EXISTS camp_dedications (
 """
 
 
+BOOK_EXTRA = (("category", "TEXT"), ("publisher", "TEXT"), ("note", "TEXT"), ("volumes", "TEXT"),
+              ("counted", "INTEGER NOT NULL DEFAULT 1"))
+
+
 def init():
     with db.connect() as c:
         c.executescript(SCHEMA)
+        have = {r[1] for r in c.execute("PRAGMA table_info(camp_books)")}
+        for name, kind in BOOK_EXTRA:
+            if name not in have:
+                c.execute(f"ALTER TABLE camp_books ADD COLUMN {name} {kind}")
 
 
 def setting(key):
@@ -171,11 +180,18 @@ def pages():
 
 
 def replace_catalog(rows):
-    """rows: (page, pos, title, price). Books already dedicated keep their dedications (by SKU)."""
+    """rows: (page, pos, title, price[, extra]) - extra: category, publisher, note, volumes, counted.
+    Books already dedicated keep their dedications (by SKU)."""
+    out = []
+    for r in rows:
+        p, n, t, pr = r[:4]
+        x = r[4] if len(r) > 4 else {}
+        out.append((sku_of(p, n), int(p), int(n), t.strip(), float(pr), x.get("category"), x.get("publisher"),
+                    x.get("note"), x.get("volumes"), 0 if x.get("counted") is False else 1))
     with db.connect() as c:
         c.execute("DELETE FROM camp_books")
-        c.executemany("INSERT OR REPLACE INTO camp_books(sku, page, pos, title, price) VALUES (?,?,?,?,?)",
-                      [(sku_of(p, n), int(p), int(n), t.strip(), float(pr)) for p, n, t, pr in rows])
+        c.executemany("INSERT OR REPLACE INTO camp_books(sku, page, pos, title, price, category, publisher, note, "
+                      "volumes, counted) VALUES (?,?,?,?,?,?,?,?,?,?)", out)
 
 
 def read_catalog_file(path):
@@ -202,15 +218,21 @@ def read_catalog_file(path):
 
     def col(*keys):
         return next((i for i, n in enumerate(names) if any(k in n for k in keys)), None)
-    cp, cn, ct, cpr = col("עמוד"), col("מס' בעמוד", "מס׳ בעמוד", "מספר בעמוד"), col("שם הספר", "שם"), col("מחיר מלא", "מחיר")
-    if cn == cp:
-        cn = next((i for i, n in enumerate(names) if "בעמוד" in n), None)
+    cp = next((i for i, n in enumerate(names) if n == "עמוד"), None)
+    cn, ct, cpr = col("מס' בעמוד", "מס׳ בעמוד", "מספר בעמוד"), col("שם הספר", "שם"), col("מחיר מלא", "מחיר")
+    ccat, cpub, cnote, cvol, ccount = col("קטגוריה"), col("הוצאה"), col("מחבר", "הערה"), col("כרכים"), col("נספר")
+    cat = None
     rows, warns, seen = [], [], set()
     for line, r in enumerate(table[head + 1:], start=head + 2):
         get = lambda i: r[i] if i is not None and i < len(r) else None   # noqa: E731
         title, price = str(get(ct) or "").strip(), get(cpr)
+        cat = str(get(ccat) or "").strip() or cat             # the category is written on its first book only
         if not title:
             continue
+        note = str(get(cnote) or "").strip()
+        extra = {"category": cat, "publisher": str(get(cpub) or "").strip(), "note": note,
+                 "volumes": str(get(cvol) or "").strip(),
+                 "counted": not (str(get(ccount) or "").strip() == "לא" or "לא כלול באחוזים" in note)}
         try:
             p, n, pr = int(float(get(cp))), int(float(get(cn))), float(str(price).replace(",", "").replace("₪", ""))
         except (TypeError, ValueError):
@@ -226,7 +248,7 @@ def read_catalog_file(path):
             warns.append(f"שורה {line}: עמוד {p} מספר {n} כבר מופיע, לא נקלט פעם שנייה")
             continue
         seen.add((p, n))
-        rows.append((p, n, title, pr))
+        rows.append((p, n, title, pr, extra))
     return rows, warns
 
 
@@ -317,25 +339,56 @@ def pay_now(b):
     return money(b["price"] * (1 - pct("campaign_base")))
 
 
+def page_of_time(t, pages_list=None):
+    """The page of a general donation: the night of Chanuka it was given on (night 1 = page 1; a day from 17:00)."""
+    ps = pages_list or pages()
+    if not ps:
+        return None
+    n1 = datetime.fromisoformat(setting("campaign_night1")).replace(hour=17, tzinfo=db.TZ)
+    k = math.floor((t - n1).total_seconds() / 86400) + 1
+    return min(max(k, ps[0]), ps[-1])
+
+
+def gifts_by_page(pages_list=None):
+    out = {}
+    with db.connect() as c:
+        rows = c.execute("SELECT paid, created_at FROM camp_dedications WHERE sku=0 AND status IN ('paid','pledge')").fetchall()
+    for g in rows:
+        p = page_of_time(db.parse(g["created_at"]), pages_list)
+        if p:
+            out[p] = out.get(p, 0) + (g["paid"] or 0)
+    return out
+
+
 def summary():
-    """Per page: books, dedicated, filled, discount, and totals. Also the final amount of each dedication."""
+    """Per page: books, dedicated, filled, discount, and totals. Also the final amount of each dedication.
+    A page is full at the target (75%) of its books, OR of its value, whichever comes first. The value counts the
+    full price of the dedicated books and the general donations of that night. Books marked 'not counted' (like a
+    very expensive set) are left out of both."""
     base, step, target = pct("campaign_base"), pct("campaign_step"), pct("campaign_target")
     done = dedicated_skus()
     by_page = {}
     for b in books():
         by_page.setdefault(b["page"], []).append(b)
+    gifts = gifts_by_page(sorted(by_page))
     out, filled_before = [], 0
     for p in sorted(by_page):
         bs = by_page[p]
-        n_done = sum(1 for b in bs if b["sku"] in done)
-        need = math.ceil(len(bs) * target - 1e-9)               # books needed for the target
+        cb = [b for b in bs if b["counted"]]
+        n_done = sum(1 for b in cb if b["sku"] in done)
+        need = math.ceil(len(cb) * target - 1e-9)               # books needed for the target
+        page_value = sum(b["price"] for b in cb)
+        need_value = page_value * target
+        got_value = sum(b["price"] for b in cb if b["sku"] in done) + gifts.get(p, 0)
+        filled = bool(cb) and (n_done >= need or got_value >= need_value - 1e-6)
         disc = base + step * filled_before
         value = sum(b["price"] for b in bs if b["sku"] in done)
         final = sum(money(b["price"] * (1 - disc)) for b in bs if b["sku"] in done)
-        out.append({"page": p, "books": len(bs), "done": n_done, "need": need, "filled": bs and n_done >= need,
-                    "filled_before": filled_before, "discount": disc, "value": value, "final": final,
-                    "matching": value - final, "max_discount": None})
-        if bs and n_done >= need:
+        out.append({"page": p, "books": len(cb), "all_books": len(bs), "done": n_done, "need": need,
+                    "page_value": page_value, "need_value": need_value, "got_value": got_value,
+                    "gifts": gifts.get(p, 0), "filled": filled, "filled_before": filled_before, "discount": disc,
+                    "value": value, "final": final, "matching": value - final, "max_discount": None})
+        if filled:
             filled_before += 1
     for i, row in enumerate(out):
         row["max_discount"] = base + step * i
