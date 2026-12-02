@@ -1439,6 +1439,9 @@ def campaign_page():
         if f.get("test") == "end":
             campaign.end_test()
             return redirect(url_for("admin.campaign_page", msg="הניסיון הסתיים, ספר הניסיון וההקדשות שלו נמחקו"))
+        if f.get("msg_done"):
+            campaign.message_done(int(f["msg_done"]), f.get("on") == "1")
+            return redirect(url_for("admin.campaign_page"))
         did = int(f.get("did") or 0)
         act = f.get("act")
         if did and act in ("paid", "cancelled", "pledge"):
@@ -1479,8 +1482,15 @@ def campaign_page():
 {% else %}<tr><td colspan="10" class="warn">עוד לא הועלה קטלוג</td></tr>{% endfor %}
 {% if rows %}<tr><th>סה"כ</th><th>{{ rows|sum(attribute='books') }}</th><th>{{ rows|sum(attribute='done') }}</th><th></th><th></th><th></th><th></th><th>{{ t.value|round|int }}</th><th>{{ t.final }}</th><th>{{ t.matching|round|int }}</th></tr>{% endif %}</table></div>
 <p>שולם בקו עד עכשיו: <b>{{ t.paid|round|int }}</b> ₪ · להחזיר לתורמים לפי המצב כרגע: <b>{{ t.refund }}</b> ₪ <span class="muted">(ההחזר הסופי נקבע במוצאי חנוכה)</span></p>
-<h2>הקדשות</h2><div class="wrap"><table><tr><th>מק"ט</th><th>ספר</th><th>תורם</th><th>טלפון</th><th>מצב</th><th>שולם</th><th>סופי</th><th>להחזיר</th><th>הקלטה</th><th>זמן</th><th></th></tr>
-{% for d in ded %}{% set x = refunds.get(d.id) %}<tr><td class="num">{{ d.sku }}</td><td>{{ d.title or '?' }}</td><td>{{ d.donor or d.emp_name or '' }}</td><td class="num">{{ d.phone or '' }}</td>
+<h2>הודעות מהשלוחה</h2>
+{% if msgs %}<div class="wrap"><table><tr><th>זמן</th><th>טלפון</th><th>אברך</th><th>הקלטה</th><th></th></tr>
+{% for m in msgs %}<tr class="{{ 'muted' if m.done_at else '' }}"><td class="num">{{ fmt(m.created_at) }}</td><td class="num">{{ m.phone or 'חסוי' }}</td><td>{{ m.emp_name or '' }}</td>
+<td class="num">{{ m.recording }}</td><td><form method="post" style="display:inline"><input type="hidden" name="msg_done" value="{{ m.id }}">
+<button name="on" value="{{ '0' if m.done_at else '1' }}">{{ 'לא טופל' if m.done_at else 'טופל' }}</button></form></td></tr>{% endfor %}</table></div>
+<p class="muted">את ההקלטות שומעים במערכת הטלפונים, בתיקייה שבעמודה "הקלטה".</p>{% else %}<p class="muted">אין הודעות.</p>{% endif %}
+<p>תרומות כלליות ששולמו (בלי ספר): <b>{{ gifts|round|int }}</b> ₪</p>
+<h2>הקדשות ותרומות</h2><div class="wrap"><table><tr><th>מק"ט</th><th>ספר</th><th>תורם</th><th>טלפון</th><th>מצב</th><th>שולם</th><th>סופי</th><th>להחזיר</th><th>הקלטה</th><th>זמן</th><th></th></tr>
+{% for d in ded %}{% set x = refunds.get(d.id) %}<tr><td class="num">{{ d.sku or '' }}</td><td>{{ 'תרומה כללית' if not d.sku else (d.title or '?') }}</td><td>{{ d.donor or d.emp_name or '' }}</td><td class="num">{{ d.phone or '' }}</td>
 <td class="{{ 'warn' if d.status in ('check','pledge') else '' }}">{{ st.get(d.status, d.status) }}{% if d.code and d.code != 'manual' %} <span class="muted num">({{ d.code }})</span>{% endif %}
 {% if d.details %}<br><span class="muted" style="font-size:12px">{{ approval(d.details) or d.details[:60] }}</span>{% endif %}</td>
 <td>{{ (d.paid or 0)|round|int }}</td><td>{{ x.final if x else '' }}</td><td>{% if x and d.status == 'paid' %}{{ x.refund }}{% if d.refunded_at %} ✓ הוחזר{% endif %}{% endif %}</td>
@@ -1500,7 +1510,7 @@ def campaign_page():
     return page(body, rows=rows, ded=ded, refunds=refunds, t=totals, st=CAMP_STATUS, fmt=fmt,
                 s={k: campaign.setting(k) for k in campaign.DEFAULTS}, active=campaign.active(), ready=campaign.ready(),
                 debug=json.loads((db.get_setting("camp_debug") or "[]").replace(campaign.API_VALID or "\0", "***"))[::-1], err=db.get_setting("ivr_last_error"),
-                approval=campaign.approval, testing=campaign.test_running(), test_price=db.get_setting("campaign_test_price"), test_until=fmt(db.get_setting("campaign_test_until") or "") if campaign.test_running() else "",
+                msgs=campaign.messages(), gifts=campaign.gifts_total(), approval=campaign.approval, testing=campaign.test_running(), test_price=db.get_setting("campaign_test_price"), test_until=fmt(db.get_setting("campaign_test_until") or "") if campaign.test_running() else "",
                 msg=request.args.get("msg"))
 
 

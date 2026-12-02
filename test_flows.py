@@ -2013,7 +2013,7 @@ def test_campaign_dedication_and_payment(monkeypatch):
     assert "Book 2 3" in t and "מחירו 100 שקלים" in t and "תשלמו 75 שקלים" in t
     assert ",record," in c.press("1")
     t = c.press("/8/camp1.wav")
-    assert "credit_card=nedarim_plus,75,,1,1,,,7000000," in t and t.endswith(",GoBack")
+    assert "credit_card=nedarim_plus,75,,12,1,,,7000000," in t and "עד 12 תשלומים" in t and t.endswith(",GoBack")
     assert "נדרים פלוס" in t
     c2 = Call("0598888888")                                       # someone else meanwhile: the book is kept
     c2.start(); c2.press("3")
@@ -2081,3 +2081,29 @@ def test_campaign_trial_for_managers(monkeypatch):
     client.post("/admin/campaign", headers=AUTH, data={"test": "end"})
     assert not campaign.dedications() and not campaign.books()
     assert "לעדכון כניסה הקישו 1" in Call("0501111111").start()
+
+
+def test_campaign_gift_and_message(monkeypatch):
+    seed()
+    campaign = camp_setup()
+    monkeypatch.setattr(campaign, "MOSAD", "7000000")
+    at(2026, 12, 6, 14, 0)
+    c = Call("0599999999"); c.start()
+    assert "סכום התרומה" in c.press("5")
+    assert "תרומה של 180 שקלים" in c.press("180")
+    t = c.press("1")
+    assert "credit_card=nedarim_plus,180,,12,1," in t
+    c.values["CreditCard_CODE"] = "OK"; c.values["CreditCard_All"] = "OK#1"
+    assert "תודה רבה על תרומתכם" in c._send() and "להקדשת ספר לפי" in c.last
+    assert campaign.gifts_total() == 180 and campaign.summary()[0]["done"] == 0 and not campaign.refunds()
+    c.press("6")
+    assert "השאירו את ההודעה" in c.last
+    sent = []
+    monkeypatch.setattr(campaign, "_mail_message", lambda *a: sent.append(a))
+    assert "ההודעה נשמרה" in c.press("/8/campmsg1.wav")
+    m = campaign.messages()[0]
+    assert m["phone"] == "0599999999" and m["recording"] == "/8/campmsg1"
+    t = client.get("/admin/campaign", headers=AUTH).get_data(as_text=True)
+    assert "תרומה כללית" in t and "/8/campmsg1" in t and "180" in t
+    client.post("/admin/campaign", headers=AUTH, data={"msg_done": str(m["id"]), "on": "1"})
+    assert campaign.messages()[0]["done_at"]

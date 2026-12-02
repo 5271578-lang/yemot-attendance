@@ -32,6 +32,8 @@ HOLD_MINUTES = 15                                  # a book being paid for is ke
 
 MOSAD = os.environ.get("NEDARIM_MOSAD", "")        # Nedarim Plus institution number
 API_VALID = os.environ.get("NEDARIM_API_VALID", "")
+MAX_PAYMENTS = int(os.environ.get("NEDARIM_MAX_PAYMENTS", "12"))   # the donor chooses 1..this many payments
+GIFT_MAX = 100000                                  # a general donation (no book): up to this many shekels
 OK_CODES = {x.strip().upper() for x in os.environ.get("NEDARIM_OK_CODES", "OK,000,0").split(",") if x.strip()}
 
 SCHEMA = """
@@ -41,6 +43,14 @@ CREATE TABLE IF NOT EXISTS camp_books (
     pos INTEGER NOT NULL,
     title TEXT NOT NULL,
     price REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS camp_messages (
+    id INTEGER PRIMARY KEY,
+    phone TEXT,
+    employee_id INTEGER,
+    recording TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    done_at TEXT
 );
 CREATE TABLE IF NOT EXISTS camp_dedications (
     id INTEGER PRIMARY KEY,
@@ -364,7 +374,7 @@ def focus_page(rows=None):
 def card_command(amount):
     """credit_card=<company>,<sum>,<register no.>,<max payments>,<currency>,<pelecard type>,<user>,<terminal>,
     <password>,<full answer>,<enter phone>,<name by speech>,<no ask>,<token>,<GoBack>"""
-    fields = ["nedarim_plus", str(int(amount)), "", "1", "1", "", "", MOSAD, API_VALID, "all", "", "", "", "",
+    fields = ["nedarim_plus", str(int(amount)), "", str(MAX_PAYMENTS), "1", "", "", MOSAD, API_VALID, "all", "", "", "", "",
               "GoBack"]
     return "credit_card=" + ",".join(fields)
 
@@ -379,3 +389,49 @@ def approval(details):
     if len(f) > 14 and f[0].strip().upper() == "OK":
         return f"אישור {f[13]} · כרטיס {f[14]} · {f[10]} ₪"
     return ""
+
+
+# ---- general donations (no book) and messages -----------------------------------
+# A general donation is kept with the dedications, with sku 0: it is not part of the pages and gets no refund.
+
+def add_gift(phone, employee_id, amount, recording=None, status="paying"):
+    with db.connect() as c:
+        return c.execute("INSERT INTO camp_dedications(sku, status, phone, employee_id, recording, paid, created_at) "
+                         "VALUES (0,?,?,?,?,?,?)", (status, phone, employee_id, recording, amount,
+                                                    db.now().isoformat())).lastrowid
+
+
+def gifts_total():
+    with db.connect() as c:
+        return c.execute("SELECT COALESCE(SUM(paid),0) FROM camp_dedications WHERE sku=0 AND status='paid'").fetchone()[0]
+
+
+def add_message(phone, employee_id, recording):
+    with db.connect() as c:
+        mid = c.execute("INSERT INTO camp_messages(phone, employee_id, recording, created_at) VALUES (?,?,?,?)",
+                        (phone, employee_id, recording, db.now().isoformat())).lastrowid
+    import threading
+    threading.Thread(target=_mail_message, args=(phone, recording), daemon=True).start()
+    return mid
+
+
+def _mail_message(phone, recording):
+    import report
+    try:
+        report.send(0, 0, builder=lambda: (f"הודעה חדשה בשלוחת אוצר הספרים - {phone or 'מספר חסוי'}",
+                                           f'<div dir="rtl"><p>מתקשר מהמספר <b>{phone or "חסוי"}</b> השאיר הודעה '
+                                           f'בשלוחת המבצע.</p><p>ההקלטה במערכת הטלפונים: {recording}</p>'
+                                           f'<p>כל ההודעות: בממשק הניהול, דף אוצר הספרים.</p></div>', ""))
+    except Exception:
+        pass
+
+
+def messages():
+    with db.connect() as c:
+        return c.execute("SELECT m.*, e.name AS emp_name FROM camp_messages m LEFT JOIN employees e "
+                         "ON e.id=m.employee_id ORDER BY m.created_at DESC").fetchall()
+
+
+def message_done(mid, on=True):
+    with db.connect() as c:
+        c.execute("UPDATE camp_messages SET done_at=? WHERE id=?", (db.now().isoformat() if on else None, mid))

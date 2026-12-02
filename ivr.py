@@ -228,7 +228,7 @@ def _dispatch(r, s, waiting):
             STEPS["camp_paid"](r, None, **waiting["ctx"])
         elif answer is None:                                    # answer lost: ask the same again
             r.action = s["data"].get("last_action")
-        elif answer == "None" and waiting["step"] not in ("recorded", "camp_recorded"):   # caller pressed nothing
+        elif answer == "None" and waiting["step"] not in ("recorded", "camp_recorded", "camp_msg_recorded"):   # caller pressed nothing
             s["data"]["retries"] = s["data"].get("retries", 0) + 1
             if s["data"]["retries"] >= MAX_RETRIES or "again" not in waiting:
                 r.say(r.t("goodbye")).hangup()
@@ -2677,7 +2677,7 @@ def notify(msg_id, by_tzintuk=False):
 CAMP = {
     "welcome": "שלום וברכה, וחנוכה שמח. הגעתם לקמפיין מוסיף והולך של אוצר הספרים נחלת אבות",
     "menu": "להסבר על המבצע הקישו 1. לשמיעת מצב הקמפיין הקישו 2. להקדשת ספר לפי מספר הספר בקטלוג הקישו 3. "
-            "לשמיעת הקטלוג הקישו 4",
+            "לשמיעת הקטלוג הקישו 4. לתרומה בסכום לבחירתכם, בלי הקדשת ספר, הקישו 5. להשארת הודעה להנהלה הקישו 6",
     "menu_emp": "לתפריט הכולל הקישו כוכבית",
     "menu_other": "לאברכי הכולל, לכניסה למערכת הקישו כוכבית",
     "ask_sku": "הקישו את מספר הספר בקטלוג, ארבע ספרות",
@@ -2693,6 +2693,14 @@ CAMP = {
     "failed": "התשלום לא הצליח, והספר לא הוקדש. אפשר לנסות שוב",
     "unclear": "לא קיבלנו אישור על התשלום. הנהלת הכולל תבדוק ותעדכן אתכם",
     "after": "להקדשת ספר נוסף הקישו 1. לתפריט הקמפיין הקישו 2",
+    "payments": "אפשר לשלם עד {n} תשלומים",
+    "gift_ask": "הקישו את סכום התרומה בשקלים, ובסיום סולמית",
+    "gift_confirm": "תרומה של {amount} שקלים. לאישור הקישו 1. לשינוי הסכום הקישו 2",
+    "gift_paid": "תודה רבה על תרומתכם לאוצר הספרים. חנוכה שמח",
+    "cancelled_gift": "התשלום בוטל, והתרומה לא נרשמה",
+    "failed_gift": "התשלום לא הצליח, והתרומה לא נרשמה. אפשר לנסות שוב",
+    "msg_record": "אחרי הצליל, השאירו את ההודעה, ובסיום הקישו סולמית",
+    "msg_saved": "ההודעה נשמרה ותועבר להנהלה. תודה",
     "no_catalog": "הקטלוג עוד לא הועלה. אפשר לחזור מאוחר יותר",
     "ask_page": "הקישו את מספר העמוד, מ 1 עד {n}",
     "page_head": "עמוד {page}. ההנחה בעמוד הזה כרגע {disc} אחוז",
@@ -2709,7 +2717,7 @@ def _pc(x):
 def camp_menu(r):
     known = r.s["data"].get("camp_emp")
     txt = CAMP["menu"] + ". " + (CAMP["menu_emp"] if known else CAMP["menu_other"])
-    r.ask("camp_choice", txt, allowed=["1", "2", "3", "4", "*"], timeout=10)
+    r.ask("camp_choice", txt, allowed=["1", "2", "3", "4", "5", "6", "*"], timeout=10)
 
 
 @step
@@ -2729,7 +2737,49 @@ def camp_choice(r, answer):
         return camp_ask_sku(r)
     elif answer == "4":
         return camp_catalog(r)
+    elif answer == "5":
+        return camp_gift_ask(r)
+    elif answer == "6":
+        name = f"campmsg{db.now().strftime('%Y%m%d%H%M%S')}"
+        return r.record("camp_msg_recorded", CAMP["msg_record"], name)
     camp_menu(r)
+
+
+@step
+def camp_msg_recorded(r, answer):
+    if answer and answer not in ("None", "0"):
+        campaign.add_message(r.s["data"].get("caller"), r.s["data"].get("camp_emp"), recording_path(answer))
+        r.say(CAMP["msg_saved"])
+    camp_menu(r)
+
+
+def camp_gift_ask(r):
+    r.ask("camp_gift_amount", CAMP["gift_ask"], digits=None, timeout=10)
+
+
+@step
+def camp_gift_amount(r, answer):
+    a = (answer or "").replace("Digits-", "").strip("#")
+    if "*" in a or a in ("", "0"):
+        return camp_menu(r)
+    if not a.isdigit() or not 1 <= int(a) <= campaign.GIFT_MAX:
+        r.say(r.t("invalid"))
+        return camp_gift_ask(r)
+    r.ask("camp_gift_confirm", CAMP["gift_confirm"].format(amount=int(a)), allowed=["1", "2"], amount=int(a))
+
+
+@step
+def camp_gift_confirm(r, answer, amount):
+    if answer == "2":
+        return camp_gift_ask(r)
+    if answer != "1":
+        return camp_menu(r)
+    if not campaign.ready():
+        campaign.add_gift(r.s["data"].get("caller"), r.s["data"].get("camp_emp"), amount, status="pledge")
+        r.say(CAMP["pledge"])
+        return camp_menu(r)
+    did = campaign.add_gift(r.s["data"].get("caller"), r.s["data"].get("camp_emp"), amount)
+    camp_pay(r, did, amount, gift=True)
 
 
 def camp_explain():
@@ -2810,24 +2860,32 @@ def camp_recorded(r, answer, sku):
     if not campaign.ready():
         r.say(CAMP["pledge"])
         return r.ask("camp_after", CAMP["after"], allowed=["1", "2"])
-    b = campaign.book(sku)
+    camp_pay(r, did, campaign.pay_now(campaign.book(sku)))
+
+
+def camp_pay(r, did, amount, gift=False):
     r.s["data"]["camp_paying"] = did
     r.say(CAMP["to_pay"])
-    r.action = campaign.card_command(campaign.pay_now(b))
-    r.s["data"]["await"] = {"name": "CreditCard_CODE", "step": "camp_paid", "ctx": {"did": did}}
+    if campaign.MAX_PAYMENTS > 1:
+        r.say(CAMP["payments"].format(n=campaign.MAX_PAYMENTS))
+    r.action = campaign.card_command(amount)
+    r.s["data"]["await"] = {"name": "CreditCard_CODE", "step": "camp_paid", "ctx": {"did": did, "gift": gift}}
     r.s["data"]["last_action"] = r.action
 
 
 @step
-def camp_paid(r, answer, did):
+def camp_paid(r, answer, did, gift=False):
     r.s["data"]["camp_paying"] = None
     if answer is None:
         campaign.unclear_if_paying(did)
         r.say(CAMP["unclear"])
     elif campaign.payment_result(did, answer, value("CreditCard_All")):
-        r.say(CAMP["paid"])
+        r.say(CAMP["gift_paid"] if gift else CAMP["paid"])
     else:
-        r.say(CAMP["cancelled"] if answer == "GoBack" else CAMP["failed"])
+        r.say(CAMP["cancelled_gift"] if gift and answer == "GoBack" else
+              CAMP["failed_gift"] if gift else CAMP["cancelled"] if answer == "GoBack" else CAMP["failed"])
+    if gift:
+        return camp_menu(r)
     r.ask("camp_after", CAMP["after"], allowed=["1", "2"])
 
 
