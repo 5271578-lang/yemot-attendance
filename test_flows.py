@@ -2125,13 +2125,17 @@ def test_campaign_fill_by_value_gifts_and_not_counted():
     campaign.replace_catalog(rows)
     r = campaign.summary()
     assert r[0]["books"] == 8 and r[0]["all_books"] == 9 and r[0]["need"] == 6 and r[0]["need_value"] == 600
-    campaign.add_manual(1109, "z", "", 1369)                     # the Zohar: dedicated, but not counted
     campaign.add_manual(1101, "a", "", 75)
     assert not campaign.summary()[0]["filled"]
     at(2026, 12, 4, 18, 0)                                        # night 1 (from Friday 17:00)
     campaign.add_gift("050", None, 500, status="paid")
     r = campaign.summary()
     assert r[0]["gifts"] == 500 and r[0]["got_value"] == 600 and r[0]["filled"] and round(r[1]["discount"], 2) == 0.30
+    seed()                                                        # the Zohar: not in the base, but its dedication counts
+    campaign.replace_catalog(rows)
+    campaign.add_manual(1109, "z", "", 1369)
+    r = campaign.summary()
+    assert r[0]["need_value"] == 600 and r[0]["got_value"] == 1825 and r[0]["done"] == 1 and r[0]["filled"]
     at(2026, 12, 5, 16, 0)                                        # still night 1 until 17:00
     assert campaign.page_of_time(db.now()) == 1
     at(2026, 12, 5, 17, 30)                                       # night 2

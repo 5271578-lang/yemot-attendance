@@ -365,7 +365,7 @@ def summary():
     """Per page: books, dedicated, filled, discount, and totals. Also the final amount of each dedication.
     A page is full at the target (75%) of its books, OR of its value, whichever comes first. The value counts the
     full price of the dedicated books and the general donations of that night. Books marked 'not counted' (like a
-    very expensive set) are left out of both."""
+    very expensive set) are left out of the base of the target, but when dedicated they do add to the page."""
     base, step, target = pct("campaign_base"), pct("campaign_step"), pct("campaign_target")
     done = dedicated_skus()
     by_page = {}
@@ -376,11 +376,11 @@ def summary():
     for p in sorted(by_page):
         bs = by_page[p]
         cb = [b for b in bs if b["counted"]]
-        n_done = sum(1 for b in cb if b["sku"] in done)
-        need = math.ceil(len(cb) * target - 1e-9)               # books needed for the target
+        n_done = sum(1 for b in bs if b["sku"] in done)          # a book 'not counted' still counts when dedicated
+        need = math.ceil(len(cb) * target - 1e-9)               # books needed for the target (counted books only)
         page_value = sum(b["price"] for b in cb)
         need_value = page_value * target
-        got_value = sum(b["price"] for b in cb if b["sku"] in done) + gifts.get(p, 0)
+        got_value = sum(b["price"] for b in bs if b["sku"] in done) + gifts.get(p, 0)
         filled = bool(cb) and (n_done >= need or got_value >= need_value - 1e-6)
         disc = base + step * filled_before
         value = sum(b["price"] for b in bs if b["sku"] in done)
