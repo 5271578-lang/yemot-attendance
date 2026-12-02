@@ -334,9 +334,10 @@ def money(x):
     return int(x + 0.5)                       # whole shekels, half up
 
 
-def pay_now(b):
-    """What the donor pays when he dedicates: the price less the base discount."""
-    return money(b["price"] * (1 - pct("campaign_base")))
+def pay_now(b, rows=None):
+    """What the donor pays when he dedicates: the price less the CURRENT discount of the book's page (it can only
+    grow, so at the end the donor may get back the difference, never pay more)."""
+    return money(b["price"] * (1 - discount_of_page(b["page"], rows)))
 
 
 def page_of_time(t, pages_list=None):

@@ -2016,7 +2016,7 @@ def test_campaign_dedication_and_payment(monkeypatch):
     assert "ארבע ספרות" in c.press("3")
     assert "אין בקטלוג" in c.press("9999")
     t = c.press("1203")
-    assert "Book 2 3" in t and "מחירו 100 שקלים" in t and "תשלמו 75 שקלים" in t
+    assert "Book 2 3" in t and "מחירו 100 שקלים" in t and "תשלמו 75 שקלים" in t and "מספרי לילה 2" in t
     assert ",record," in c.press("1")
     t = c.press("/8/camp1.wav")
     assert "credit_card=nedarim_plus,75,,12,1,,,7000000," in t and "עד 12 תשלומים" in t and t.endswith(",GoBack")
@@ -2161,3 +2161,12 @@ def test_campaign_catalog_by_night_and_category():
     t = c.press("0")
     assert "A" in t and "B" in t
     assert "ארבע ספרות" in c.press("4")
+
+
+def test_campaign_pay_now_follows_the_current_discount():
+    seed()
+    campaign = camp_setup()
+    db.set_setting("campaign_target", "80")
+    for n in range(1, 9):
+        campaign.add_manual(1100 + n, "x", "", 75)
+    assert campaign.pay_now(campaign.book(1201)) == 70 and campaign.pay_now(campaign.book(1101)) == 75
