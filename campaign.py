@@ -155,11 +155,23 @@ def end_test():
         c.execute("DELETE FROM camp_dedications WHERE sku=?", (TEST_SKU,))
 
 
+PREVIEW_FROM = "2026-12-02T18:00"                  # managers have the campaign menu from this time (setting: off)
+
+
+def preview(now=None):
+    """Managers only, before the campaign opens: on from PREVIEW_FROM until the campaign ends, unless turned off."""
+    now = now or db.now()
+    if (db.get_setting("campaign_preview") or "on") == "off":
+        return False
+    return datetime.fromisoformat(PREVIEW_FROM).replace(tzinfo=db.TZ) <= now <= end() and not shabbos(now)
+
+
 def active_for(emps, now=None):
-    """The campaign menu for this caller: in the campaign, or a manager while a trial is running."""
+    """The campaign menu for this caller: in the campaign, or a manager in the preview or while a trial is running."""
     if active(now):
         return True
-    return test_running(now) and len(emps) == 1 and emps[0]["role"] in db.MANAGER_ROLES
+    manager = len(emps) == 1 and emps[0]["role"] in db.MANAGER_ROLES
+    return manager and (test_running(now) or preview(now))
 
 
 def books():

@@ -46,6 +46,7 @@ def seed():
     at(2026, 11, 17, 2, 20)
     with db.connect() as c:
         c.execute("DELETE FROM settings WHERE key LIKE 'line_exp%' OR key LIKE 'money_%' OR key LIKE 'bonuses_%' OR key LIKE 'family_%' OR key LIKE 'campaign_%'")
+        c.execute("INSERT OR REPLACE INTO settings(key, value) VALUES ('campaign_preview', 'off')")
         c.execute("DELETE FROM settings WHERE key IN ('campaign_test_until', 'campaign_test_price', 'ivr_last_error', 'camp_debug')")
         c.execute("INSERT INTO settings(key, value) VALUES ('campaign_end', '2000-01-01T00:00')")   # off unless a test sets it
         c.execute("DELETE FROM camp_dedications")
@@ -2174,3 +2175,17 @@ def test_campaign_pay_now_follows_the_current_discount():
     for n in range(1, 9):
         campaign.add_manual(1100 + n, "x", "", 75)
     assert campaign.pay_now(campaign.book(1201)) == 70 and campaign.pay_now(campaign.book(1101)) == 75
+
+
+def test_campaign_preview_for_managers():
+    seed()
+    camp_setup()
+    db.set_setting("campaign_start", "2026-12-04T08:00")
+    db.set_setting("campaign_preview", "on")
+    at(2026, 12, 2, 19, 0)
+    assert "לעדכון כניסה הקישו 1" in Call("0503333331").start()          # an avrech: as usual
+    assert "מוסיף והולך" in Call("0501111111").start()                  # a manager: the campaign
+    t = client.get("/admin/campaign", headers=AUTH).get_data(as_text=True)
+    assert "סגירה למנהלים" in t
+    client.post("/admin/campaign", headers=AUTH, data={"preview": "off"})
+    assert "לעדכון כניסה הקישו 1" in Call("0501111111").start()

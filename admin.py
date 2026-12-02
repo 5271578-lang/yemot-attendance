@@ -1433,6 +1433,9 @@ def campaign_page():
             paid = float(f.get("paid") or campaign.pay_now(b))
             campaign.add_manual(sku, f.get("donor", "").strip(), f.get("phone", "").strip(), paid, f.get("note", "").strip())
             return redirect(url_for("admin.campaign_page", msg=f"נרשמה הקדשה לספר {sku}"))
+        if f.get("preview") in ("on", "off"):
+            db.set_setting("campaign_preview", f["preview"])
+            return redirect(url_for("admin.campaign_page"))
         if f.get("test") == "start":
             campaign.start_test()
             return redirect(url_for("admin.campaign_page", msg="הניסיון התחיל: חצי שעה, רק למנהלים. מתקשרים לקו, מקישים 3 ואת המק\"ט 9999. הסכום הפעם: " + db.get_setting("campaign_test_price") + " ₪"))
@@ -1461,6 +1464,9 @@ def campaign_page():
 {% if msg %}<p class="box"><b>{{ msg }}</b></p>{% endif %}
 <p>{% if active %}<b>הקמפיין פעיל עכשיו</b>: כל מי שמתקשר מגיע לשלוחת המבצע. אברכים בשעות הכולל מגיעים לכולל.{% else %}<span class="muted">הקמפיין לא פעיל עכשיו (הקו רגיל).</span>{% endif %}
 {% if not ready %}<br><span class="warn">נדרים פלוס עוד לא מחובר (חסר NEDARIM_MOSAD בשרת): הקדשה בקו נרשמת כהתחייבות, בלי תשלום.</span>{% endif %}</p>
+<div class="box"><form method="post" style="display:inline"><b>פתוח למנהלים</b>:
+{% if preview %}<span class="warn">כן</span> – מנהלים שמתקשרים מגיעים לתפריט המבצע כבר עכשיו (בשעות הכולל – לכולל, ובכוכבית לתפריט הרגיל). התשלומים אמיתיים.
+<button name="preview" value="off">סגירה למנהלים</button>{% else %}לא. <button name="preview" value="on">פתיחה למנהלים</button>{% endif %}</form></div>
 <div class="box"><form method="post" style="display:inline"><b>ניסיון</b>:
 {% if testing %}<span class="warn">ניסיון פעיל עד {{ test_until }}</span> – מנהלים שמתקשרים מגיעים לתפריט המבצע. ספר ניסיון: מק"ט 9999, {{ test_price }} ₪.
 <button name="test" value="end">סיום הניסיון ומחיקתו</button>{% else %}חצי שעה של תפריט המבצע למנהלים בלבד, עם ספר ניסיון בכמה שקלים (מק"ט 9999, סכום אחר בכל ניסיון), לבדיקת התשלום.
@@ -1512,7 +1518,7 @@ def campaign_page():
     return page(body, rows=rows, ded=ded, refunds=refunds, t=totals, st=CAMP_STATUS, fmt=fmt,
                 s={k: campaign.setting(k) for k in campaign.DEFAULTS}, active=campaign.active(), ready=campaign.ready(),
                 debug=json.loads((db.get_setting("camp_debug") or "[]").replace(campaign.API_VALID or "\0", "***"))[::-1], err=db.get_setting("ivr_last_error"),
-                msgs=campaign.messages(), gifts=campaign.gifts_total(), approval=campaign.approval, testing=campaign.test_running(), test_price=db.get_setting("campaign_test_price"), test_until=fmt(db.get_setting("campaign_test_until") or "") if campaign.test_running() else "",
+                msgs=campaign.messages(), gifts=campaign.gifts_total(), approval=campaign.approval, preview=campaign.preview(), testing=campaign.test_running(), test_price=db.get_setting("campaign_test_price"), test_until=fmt(db.get_setting("campaign_test_until") or "") if campaign.test_running() else "",
                 msg=request.args.get("msg"))
 
 
