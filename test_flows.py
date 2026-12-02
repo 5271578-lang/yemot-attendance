@@ -1989,9 +1989,10 @@ def test_campaign_line_for_everyone_and_kollel_hours():
     assert "מצב הקמפיין" in c.press("2") and "הוקדשו 0 ספרים מתוך 30" in c.last
     assert "בעמוד 1 הוקדשו 0 מתוך 10" in c.last
     t = c.press("4")
-    assert "מ 1 עד 3" in t
+    assert "הלילה הנוכחי הקישו 0" in t and "מ 1 עד 3" in t
     t = c.press("2")
-    assert "עמוד 2" in t and "ספר 1 2 0 1" in t and "פנוי להקדשה" in t
+    assert "לילה 2" in t and "ספר 1 2 0 1" in t and "פנוי להקדשה" in t
+    assert "לקטגוריה אחרת הקישו 2" in t
     at(2026, 12, 7, 2, 0)                                         # kollel hours: the avrech gets his kollel menu
     menu_call("0503333331")
     at(2026, 12, 13, 14, 0)                                       # after the campaign: as usual
@@ -2133,3 +2134,26 @@ def test_campaign_fill_by_value_gifts_and_not_counted():
     assert campaign.page_of_time(db.now()) == 2
     at(2026, 12, 14, 10, 0)                                       # after Chanuka: the last page
     assert campaign.page_of_time(db.now()) == 2
+
+
+def test_campaign_catalog_by_night_and_category():
+    seed()
+    import campaign
+    db.set_setting("campaign_start", "2026-12-04T00:00")
+    db.set_setting("campaign_end", "2026-12-14T12:00")
+    campaign.replace_catalog([(1, 1, "A", 100, {"category": 'שו"ת (ראשונים)'}), (1, 2, "B", 50, {"category": "תורה"}),
+                              (2, 1, "C", 80, {"category": "תורה"}), (2, 2, "D", 90, {"category": "מדרשים"})])
+    at(2026, 12, 5, 19, 0)                                        # night 2
+    c = Call("0599999999"); c.start()
+    c.press("4")
+    t = c.press("0")
+    assert "לילה 2" in t and "לקטגוריית תורה הקישו 1" in t and "לקטגוריית מדרשים הקישו 2" in t
+    t = c.press("2")
+    assert "קטגוריית מדרשים" in t and "D" in t and ", C," not in t
+    t = c.press("3")
+    assert "ללילה אחר" in t
+    t = c.press("1")
+    assert "לקטגוריית שות ראשונים הקישו 1" in t
+    t = c.press("0")
+    assert "A" in t and "B" in t
+    assert "ארבע ספרות" in c.press("4")

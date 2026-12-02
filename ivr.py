@@ -2702,10 +2702,13 @@ CAMP = {
     "msg_record": "נשמח לשמוע הצעות, הארות ובקשות לספרים מסוימים. אחרי הצליל, השאירו את ההודעה, ובסיום הקישו סולמית",
     "msg_saved": "ההודעה נשמרה ותועבר להנהלה. תודה",
     "no_catalog": "הקטלוג עוד לא הועלה. אפשר לחזור מאוחר יותר",
-    "ask_page": "הקישו את מספר העמוד, מ 1 עד {n}",
-    "page_head": "עמוד {page}. ההנחה בעמוד הזה כרגע {disc} אחוז",
+    "ask_page": "לספרי הלילה הנוכחי הקישו 0. ללילה אחר הקישו את מספר הלילה, מ 1 עד {n}",
+    "page_head": "לילה {page}. ההנחה בספרי הלילה הזה כרגע {disc} אחוז",
+    "cat_item": "לקטגוריית {cat} הקישו {k}",
+    "cat_all": "לכל ספרי הלילה הקישו 0",
+    "cat_head": "קטגוריית {cat}",
     "page_book": "ספר {sku}, {title}, {price} שקלים, {state}",
-    "page_menu": "לשמיעה חוזרת הקישו 1. לעמוד הבא הקישו 2. להקדשת ספר הקישו 3. לתפריט הקמפיין הקישו 0",
+    "page_menu": "לשמיעה חוזרת הקישו 1. לקטגוריה אחרת הקישו 2. ללילה אחר הקישו 3. להקדשת ספר הקישו 4. לתפריט הקמפיין הקישו 0",
 }
 
 
@@ -2904,40 +2907,78 @@ def camp_catalog(r):
         r.say(CAMP["no_catalog"])
         return camp_menu(r)
     if len(ps) == 1:
-        return camp_page(r, ps[0])
+        return camp_categories(r, ps[0])
     r.ask("camp_page_pick", CAMP["ask_page"].format(n=ps[-1]), digits=1 if ps[-1] < 10 else None, timeout=10)
 
 
 @step
 def camp_page_pick(r, answer):
     a = (answer or "").replace("Digits-", "").strip("#")
+    if "*" in a:
+        return camp_menu(r)
+    if a == "0":                                         # tonight
+        return camp_categories(r, campaign.page_of_time(db.now()))
     if not a.isdigit() or int(a) not in campaign.pages():
-        if a in ("0", "*") or "*" in a:
-            return camp_menu(r)
         r.say(r.t("invalid"))
         return camp_catalog(r)
-    camp_page(r, int(a))
+    camp_categories(r, int(a))
 
 
-def camp_page(r, page):
-    rows = campaign.summary()
-    done = campaign.dedicated_skus()
-    r.say(CAMP["page_head"].format(page=page, disc=_pc(campaign.discount_of_page(page, rows))))
+def _spoken(name):
+    return re.sub(r"\s+", " ", re.sub(r"[()\-–]", " ", re.sub(r"[\"'׳״]", "", name or ""))).strip()
+
+
+def camp_page_cats(page):
+    cats = []
     for b in campaign.books():
-        if b["page"] == page:
-            r.say(CAMP["page_book"].format(sku=campaign.sku_digits(b["sku"]), title=b["title"],
-                                           price=campaign.money(b["price"]),
-                                           state="הוקדש" if b["sku"] in done else "פנוי להקדשה"))
-    r.ask("camp_page_menu", CAMP["page_menu"], allowed=["1", "2", "3", "0"], page=page)
+        if b["page"] == page and b["category"] and b["category"] not in cats:
+            cats.append(b["category"])
+    return cats[:9]
+
+
+def camp_categories(r, page):
+    cats = camp_page_cats(page)
+    rows = campaign.summary()
+    r.say(CAMP["page_head"].format(page=page, disc=_pc(campaign.discount_of_page(page, rows))))
+    if len(cats) < 2:
+        return camp_page(r, page, None)
+    txt = ". ".join(CAMP["cat_item"].format(cat=_spoken(c), k=i) for i, c in enumerate(cats, 1))
+    r.ask("camp_cat_pick", txt + ". " + CAMP["cat_all"], allowed=[str(i) for i in range(len(cats) + 1)] + ["*"],
+          timeout=10, page=page)
 
 
 @step
-def camp_page_menu(r, answer, page):
+def camp_cat_pick(r, answer, page):
+    cats = camp_page_cats(page)
+    if answer == "*":
+        return camp_menu(r)
+    if answer == "0":
+        return camp_page(r, page, None)
+    if answer and answer.isdigit() and 1 <= int(answer) <= len(cats):
+        return camp_page(r, page, cats[int(answer) - 1])
+    camp_categories(r, page)
+
+
+def camp_page(r, page, cat):
+    done = campaign.dedicated_skus()
+    if cat:
+        r.say(CAMP["cat_head"].format(cat=_spoken(cat)))
+    for b in campaign.books():
+        if b["page"] == page and (not cat or b["category"] == cat):
+            r.say(CAMP["page_book"].format(sku=campaign.sku_digits(b["sku"]), title=b["title"],
+                                           price=campaign.money(b["price"]),
+                                           state="הוקדש" if b["sku"] in done else "פנוי להקדשה"))
+    r.ask("camp_page_menu", CAMP["page_menu"], allowed=["1", "2", "3", "4", "0"], page=page, cat=cat)
+
+
+@step
+def camp_page_menu(r, answer, page, cat=None):
     if answer == "1":
-        return camp_page(r, page)
+        return camp_page(r, page, cat)
     if answer == "2":
-        nxt = [p for p in campaign.pages() if p > page]
-        return camp_page(r, nxt[0]) if nxt else camp_catalog(r)
+        return camp_categories(r, page)
     if answer == "3":
+        return camp_catalog(r)
+    if answer == "4":
         return camp_ask_sku(r)
     camp_menu(r)
