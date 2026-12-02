@@ -2704,6 +2704,7 @@ CAMP = {
     "no_catalog": "הקטלוג עוד לא הועלה. אפשר לחזור מאוחר יותר",
     "ask_page": "לספרי הלילה הנוכחי הקישו 0. ללילה אחר הקישו את מספר הלילה, מ 1 עד {n}",
     "page_head": "לילה {page}. ההנחה בספרי הלילה הזה כרגע {disc} אחוז",
+    "status_more": "למצב של לילה אחר הקישו את מספר הלילה, מ 1 עד {n}. לתפריט הקמפיין הקישו 0",
     "cat_item": "לקטגוריית {cat} הקישו {k}",
     "cat_all": "לכל ספרי הלילה הקישו 0",
     "cat_head": "קטגוריית {cat}",
@@ -2736,6 +2737,8 @@ def camp_choice(r, answer):
         r.say(camp_explain())
     elif answer == "2":
         r.say(camp_status())
+        if campaign.pages():
+            return camp_status_more(r)
     elif answer == "3":
         return camp_ask_sku(r)
     elif answer == "4":
@@ -2799,25 +2802,50 @@ def camp_explain():
             "במוצאי חנוכה נקבעת ההנחה הסופית של כל עמוד, וההפרש מוחזר לכרטיס. הסכום יכול רק לרדת")
 
 
-def camp_status():
+def camp_status(page=None):
+    """Totals, then one night: tonight unless a night is given."""
     rows = campaign.summary()
     if not rows:
         return CAMP["no_catalog"]
-    done, total = sum(x["done"] for x in rows), sum(x["books"] for x in rows)
-    out = [f"עד עכשיו הוקדשו {done} ספרים מתוך {total}"]
-    f = campaign.focus_page(rows)
+    out = []
+    if page is None:
+        done, total = sum(x["done"] for x in rows), sum(x["books"] for x in rows)
+        out.append(f"עד עכשיו הוקדשו {done} ספרים מתוך {total}")
+        full = [str(x["page"]) for x in rows if x["filled"]]
+        if full and len(full) == len(rows):
+            out.append("כל הלילות התמלאו")
+        elif full:
+            out.append(("הלילה שכבר התמלא: " if len(full) == 1 else "לילות שכבר התמלאו: ") + ", ".join(full))
+        page = campaign.page_of_time(db.now(), [x["page"] for x in rows])
+        out.append("מצב הלילה הנוכחי")
+    f = next((x for x in rows if x["page"] == page), None)
     if f:
-        left = f["need"] - f["done"]
-        left_value = max(1, campaign.money(f["need_value"] - f["got_value"]))
-        out.append(f"בעמוד {f['page']} הוקדשו {f['done']} מתוך {f['books']} ספרים. עוד {left} "
-                   f"{'ספר' if left == 1 else 'ספרים'}, או תרומות בשווי {left_value} שקלים, וכל העמודים שאחריו "
-                   f"עולים בעוד {_pc(campaign.pct('campaign_step'))} אחוז הנחה")
-    full = [str(x["page"]) for x in rows if x["filled"]]
-    if full and len(full) == len(rows):
-        out.append("כל העמודים התמלאו")
-    elif full:
-        out.append(("העמוד שכבר התמלא: " if len(full) == 1 else "עמודים שכבר התמלאו: ") + ", ".join(full))
+        out.append(f"לילה {f['page']}. הוקדשו {f['done']} מתוך {f['books']} ספרים, ונאספו "
+                   f"{campaign.money(f['got_value'])} שקלים מתוך {campaign.money(f['page_value'])}. "
+                   f"ההנחה בספרי הלילה הזה כרגע {_pc(f['discount'])} אחוז")
+        if f["filled"]:
+            out.append("הלילה הזה כבר התמלא, וכל הלילות שאחריו עלו בעוד "
+                       f"{_pc(campaign.pct('campaign_step'))} אחוז הנחה")
+        else:
+            left = f["need"] - f["done"]
+            left_value = max(1, campaign.money(f["need_value"] - f["got_value"]))
+            out.append(f"עוד {left} {'ספר' if left == 1 else 'ספרים'}, או תרומות בשווי {left_value} שקלים, "
+                       f"וכל הלילות שאחריו עולים בעוד {_pc(campaign.pct('campaign_step'))} אחוז הנחה")
     return ". ".join(out)
+
+
+def camp_status_more(r):
+    n = campaign.pages()
+    r.ask("camp_status_pick", CAMP["status_more"].format(n=n[-1] if n else 1), digits=1, timeout=7)
+
+
+@step
+def camp_status_pick(r, answer):
+    a = (answer or "").replace("Digits-", "")
+    if a.isdigit() and int(a) in campaign.pages():
+        r.say(camp_status(int(a)))
+        return camp_status_more(r)
+    camp_menu(r)
 
 
 def camp_ask_sku(r):

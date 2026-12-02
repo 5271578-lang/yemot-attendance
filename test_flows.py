@@ -1986,8 +1986,12 @@ def test_campaign_line_for_everyone_and_kollel_hours():
     c = Call("0599999999")                                        # a stranger
     t = c.start()
     assert "לאברכי הכולל, לכניסה למערכת" in t
-    assert "מצב הקמפיין" in c.press("2") and "הוקדשו 0 ספרים מתוך 30" in c.last
-    assert "בעמוד 1 הוקדשו 0 מתוך 10" in c.last
+    assert "הוקדשו 0 ספרים מתוך 30" in c.press("2")
+    assert "מצב הלילה הנוכחי.t-לילה 2.t-הוקדשו 0 מתוך 10 ספרים" in c.last and "נאספו 0 שקלים מתוך 1000" in c.last
+    assert "למצב של לילה אחר" in c.last
+    t = c.press("1")
+    assert "לילה 1.t-הוקדשו 0" in t and "עד עכשיו" not in t and "למצב של לילה אחר" in t
+    assert "להסבר על המבצע" in c.press("0")
     t = c.press("4")
     assert "הלילה הנוכחי הקישו 0" in t and "מ 1 עד 3" in t
     t = c.press("2")
