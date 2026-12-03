@@ -1987,16 +1987,16 @@ def test_campaign_line_for_everyone_and_kollel_hours():
     c = Call("0599999999")                                        # a stranger
     t = c.start()
     assert "לאברכי הכולל, לכניסה למערכת" in t
-    assert "הוקדשו 0 ספרים מתוך 30" in c.press("2")
-    assert "מצב הלילה הנוכחי.t-לילה 2.t-הוקדשו 0 מתוך 10 ספרים" in c.last and "נאספו 0 שקלים מתוך 1000" in c.last
+    assert "נתרמו 0 ספרים מתוך 30" in c.press("2")
+    assert "מצב הלילה הנוכחי.t-לילה 2.t-נתרמו 0 מתוך 10 ספרים" in c.last and "נאספו 0 שקלים מתוך 1000" in c.last
     assert "למצב של לילה אחר" in c.last
     t = c.press("1")
-    assert "לילה 1.t-הוקדשו 0" in t and "עד עכשיו" not in t and "למצב של לילה אחר" in t
+    assert "לילה 1.t-נתרמו 0" in t and "עד עכשיו" not in t and "למצב של לילה אחר" in t
     assert "להסבר על המבצע" in c.press("0")
     t = c.press("4")
     assert "הלילה הנוכחי הקישו 0" in t and "מ 1 עד 3" in t
     t = c.press("2")
-    assert "לילה 2" in t and "ספר 1 2 0 1" in t and "פנוי להקדשה" in t
+    assert "לילה 2" in t and "ספר 1 2 0 1" in t and "פנוי לתרומה" in t
     assert "לקטגוריה אחרת הקישו 2" in t
     at(2026, 12, 7, 2, 0)                                         # kollel hours: the avrech gets his kollel menu
     menu_call("0503333331")
@@ -2024,11 +2024,11 @@ def test_campaign_dedication_and_payment(monkeypatch):
     assert "נדרים פלוס" in t
     c2 = Call("0598888888")                                       # someone else meanwhile: the book is kept
     c2.start(); c2.press("3")
-    assert "כבר הוקדש" in c2.press("1203")
+    assert "כבר נתרם" in c2.press("1203")
     c.values["CreditCard_CODE"] = "OK"
     c.values["CreditCard_All"] = "OK#123"
     t = c._send()
-    assert "הספר הוקדש על שמכם" in t
+    assert "תרומת הספר נרשמה על שמכם" in t
     d = [x for x in campaign.dedications() if x["sku"] == 1203][0]
     assert d["status"] == "paid" and d["paid"] == 75 and d["phone"] == "0599999999" and d["recording"] == "/8/camp1"
     # cancelled with *: the book is free again
@@ -2081,7 +2081,7 @@ def test_campaign_trial_for_managers(monkeypatch):
     assert "credit_card=nedarim_plus,3," in c.press("/8/t.wav")
     c.values["CreditCard_CODE"] = "OK"
     c.values["CreditCard_All"] = "OK#66010589#83577789#2005##334038296###0556736161##3.00#1#29/11/2026 17:44:58#0731513#0931#רגיל"
-    assert "הוקדש על שמכם" in c._send()
+    assert "נרשמה על שמכם" in c._send()
     assert "אישור 0731513 · כרטיס 0931 · 3.00" in client.get("/admin/campaign", headers=AUTH).get_data(as_text=True)
     assert campaign.payment_result(campaign.dedications()[0]["id"], "OK", "Error#duplicate") is False
     assert "ספר ניסיון" in client.get("/admin/campaign", headers=AUTH).get_data(as_text=True)
@@ -2101,7 +2101,7 @@ def test_campaign_gift_and_message(monkeypatch):
     t = c.press("1")
     assert "credit_card=nedarim_plus,180,,12,1," in t
     c.values["CreditCard_CODE"] = "OK"; c.values["CreditCard_All"] = "OK#1"
-    assert "תודה רבה על תרומתכם" in c._send() and "להקדשת ספר לפי" in c.last
+    assert "תודה רבה על תרומתכם" in c._send() and "לתרומת ספר לפי" in c.last
     assert campaign.gifts_total() == 180 and campaign.summary()[0]["done"] == 0 and not campaign.refunds()
     c.press("6")
     assert "השאירו את ההודעה" in c.last
