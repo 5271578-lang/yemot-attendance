@@ -182,16 +182,35 @@ def ivr():
     import traceback
     t0 = time.monotonic()
     err = None
+    tag = f"{os.getpid()} {(value('ApiCallId') or '')[-6:]} {value('ApiPhone')} {db.now().strftime('%H:%M:%S')}"
+    trace(f"START {tag} {json.dumps({k: request.values.getlist(k)[-1] for k in request.values if k.startswith('v') or k in ('hangup',)}, ensure_ascii=False)[:200]}")
     try:
         out = _ivr()
     except Exception:
         err = traceback.format_exc()[-3000:]
         out = respond("id_list_message=t-אירעה תקלה. נסו שוב בעוד רגע&go_to_folder=hangup")
+    ms = int((time.monotonic() - t0) * 1000)
+    trace(f"END   {tag} {ms}ms" + (" ERROR" if err else ""))
     try:
-        _diag_log(int((time.monotonic() - t0) * 1000), out, err)
-    except Exception:
-        pass
+        _diag_log(ms, out, err)
+    except Exception as ex:
+        trace(f"LOGFAIL {tag} {type(ex).__name__}: {ex}")
     return out
+
+
+TRACE_FILE = os.path.join(os.path.dirname(db.DB_PATH) or ".", "ivr_trace.log")
+
+
+def trace(line):
+    """A plain text file next to the database (not the database itself, so it works even when the database is
+    stuck): one line when a phone request starts and one when it ends. /diag shows the last lines."""
+    try:
+        with open(TRACE_FILE, "a", encoding="utf-8") as f:
+            f.write(line + "\n")
+        if os.path.getsize(TRACE_FILE) > 2_000_000:
+            os.replace(TRACE_FILE, TRACE_FILE + ".1")
+    except OSError:
+        pass
 
 
 def _diag_log(ms, out, err):

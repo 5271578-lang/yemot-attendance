@@ -16,6 +16,17 @@ if os.path.exists(_env):
 
 from flask import Flask, redirect  # noqa: E402
 
+# When gunicorn kills a stuck worker (SIGABRT after its timeout), first write where every thread was stuck.
+import faulthandler  # noqa: E402
+import signal  # noqa: E402
+try:
+    _dbp = os.environ.get("DB_PATH") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "attendance.db")
+    _fh = open(os.path.join(os.path.dirname(_dbp) or ".", "ivr_trace.log"), "a", encoding="utf-8")
+    faulthandler.register(signal.SIGABRT, file=_fh, all_threads=True, chain=True)
+    faulthandler.register(signal.SIGTERM, file=_fh, all_threads=True, chain=True)
+except Exception:
+    pass
+
 import db  # noqa: E402
 from admin import bp as admin_bp  # noqa: E402
 from ivr import bp as ivr_bp  # noqa: E402
@@ -84,7 +95,13 @@ def diag():
                          "ORDER BY id DESC LIMIT ?", (n,)).fetchall()
         slow = c.execute("SELECT COUNT(*), AVG(ms), MAX(ms) FROM ivr_log WHERE t >= ?",
                          ((db.now().replace(microsecond=0) - __import__("datetime").timedelta(hours=24)).isoformat()[:19],)).fetchone()
-    lines = [f"last error: {db.get_setting('ivr_last_error') or '-'}", "",
+    import ivr as _ivr_mod
+    try:
+        with open(_ivr_mod.TRACE_FILE, encoding="utf-8") as f:
+            tail = f.read()[-12000:].splitlines()[-int(request.args.get("t", 60)):]
+    except OSError:
+        tail = ["(no trace yet)"]
+    lines = ["--- trace (last lines) ---"] + tail + ["", f"last error: {db.get_setting('ivr_last_error') or '-'}", "",
              f"24h: {slow[0]} requests, avg {int(slow[1] or 0)} ms, max {slow[2]} ms", ""]
     for r in rows:
         lines.append(f"{r['t']} | {r['call']} | {r['phone']} | {r['ms']}ms | {r['req']} -> {r['resp'][:200]}"
