@@ -46,10 +46,11 @@ MAX_SHUTTLE_CALLS = 5
 _BAD = re.compile(r"[\-\"'&|]")
 
 
-def tts(txt):
-    """Text -> 't-a.t-b' (sentences split on '.', forbidden characters removed)."""
+def tts(txt, pause=False):
+    """Text -> 't-a.t-b' (sentences split on '.', forbidden characters removed).
+    pause: a comma at the end of every sentence, so the speech engine stops a little between them."""
     parts = [_BAD.sub(" ", p).strip() for p in txt.split(".")]
-    return ".".join("t-" + p for p in parts if p)
+    return ".".join("t-" + p + ("," if pause and not p.endswith(",") else "") for p in parts if p)
 
 
 class Reply:
@@ -69,7 +70,7 @@ class Reply:
         return say_time(dt.astimezone(db.TZ) if dt.tzinfo else dt, self.lang)     # as the clock shows it then
 
     def say(self, txt):
-        self.say_parts.append(tts(txt))
+        self.say_parts.append(tts(txt, pause=bool(self.s["data"].get("in_camp"))))
         return self
 
     def file(self, path):
@@ -308,6 +309,7 @@ def start(r):
                                           and not campaign.test_running()):
         r.s["data"]["camp_emp"] = emps[0]["id"] if len(emps) == 1 else None
         r.s["data"]["caller"] = caller
+        r.s["data"]["in_camp"] = True                      # the campaign texts: a pause between sentences
         r.say(CAMP["welcome"])
         return camp_menu(r)
     if len(emps) == 1:
@@ -2766,6 +2768,7 @@ def camp_menu(r):
 @step
 def camp_choice(r, answer):
     if answer == "*":
+        r.s["data"]["in_camp"] = False
         known = r.s["data"].get("camp_emp")
         with db.connect() as c:
             emp = c.execute("SELECT * FROM employees WHERE id=? AND active=1", (known,)).fetchone() if known else None

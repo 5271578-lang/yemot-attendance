@@ -1988,10 +1988,10 @@ def test_campaign_line_for_everyone_and_kollel_hours():
     t = c.start()
     assert "לאברכי הכולל, לכניסה למערכת" in t
     assert "נתרמו 0 ספרים מתוך 30" in c.press("2")
-    assert "מצב הלילה הנוכחי.t-לילה 2.t-נתרמו 0 מתוך 10 ספרים" in c.last and "נאספו 0 שקלים מתוך 1000" in c.last
+    assert "מצב הלילה הנוכחי,.t-לילה 2,.t-נתרמו 0 מתוך 10 ספרים" in c.last and "נאספו 0 שקלים מתוך 1000" in c.last
     assert "למצב של לילה אחר" in c.last
     t = c.press("1")
-    assert "לילה 1.t-נתרמו 0" in t and "עד עכשיו" not in t and "למצב של לילה אחר" in t
+    assert "לילה 1,.t-נתרמו 0" in t and "עד עכשיו" not in t and "למצב של לילה אחר" in t
     assert "להסבר על המבצע" in c.press("0")
     t = c.press("4")
     assert "הלילה הנוכחי הקישו 0" in t and "מ 1 עד 3" in t
@@ -2189,3 +2189,14 @@ def test_campaign_preview_for_managers():
     assert "סגירה למנהלים" in t
     client.post("/admin/campaign", headers=AUTH, data={"preview": "off"})
     assert "לעדכון כניסה הקישו 1" in Call("0501111111").start()
+
+
+def test_campaign_pauses_between_sentences():
+    seed()
+    camp_setup()
+    at(2026, 12, 6, 14, 0)
+    c = Call("0599999999")
+    t = c.start()
+    assert "t-שלום וברכה, וחנוכה שמח,.t-הגעתם" in t and "הקישו 1,.t-" in t
+    c = Call("0503333331"); c.start()
+    assert "t-לעדכון כניסה הקישו 1.t-" in c.press("*")          # the kollel menu: as before
