@@ -19,6 +19,7 @@ from flask import Blueprint, Response, request
 
 import assistant
 import campaign
+import json
 import db
 import hebcal
 import nbs
@@ -174,6 +175,43 @@ def step(fn):
 
 @bp.route("/ivr", methods=["GET", "POST"])
 def ivr():
+    """Every request is timed and logged (table ivr_log, /diag), and nothing escapes as an HTTP error: the phone
+    system answers an HTTP error with its own "cannot perform the action"."""
+    import time
+    import traceback
+    t0 = time.monotonic()
+    err = None
+    try:
+        out = _ivr()
+    except Exception:
+        err = traceback.format_exc()[-3000:]
+        out = respond("id_list_message=t-אירעה תקלה. נסו שוב בעוד רגע&go_to_folder=hangup")
+    try:
+        _diag_log(int((time.monotonic() - t0) * 1000), out, err)
+    except Exception:
+        pass
+    return out
+
+
+def _diag_log(ms, out, err):
+    body = out.get_data(as_text=True) if hasattr(out, "get_data") else str(out)
+    if campaign.API_VALID:
+        body = body.replace(campaign.API_VALID, "***")
+    vals = {k: request.values.getlist(k)[-1] for k in request.values if k not in ("key",)}
+    with db.connect() as c:
+        c.execute("CREATE TABLE IF NOT EXISTS ivr_log (id INTEGER PRIMARY KEY, t TEXT, call TEXT, phone TEXT, ms INTEGER, "
+                  "req TEXT, resp TEXT, err TEXT)")
+        c.execute("INSERT INTO ivr_log(t, call, phone, ms, req, resp, err) VALUES (?,?,?,?,?,?,?)",
+                  (db.now().isoformat()[:19], (vals.get("ApiCallId") or "")[-6:], vals.get("ApiPhone"), ms,
+                   json.dumps({k: v for k, v in vals.items() if k not in ("ApiCallId", "ApiPhone", "ApiTime",
+                                                                          "ApiYFCallId", "ApiRealDID", "ApiDID")},
+                              ensure_ascii=False)[:600], body[:600], err))
+        c.execute("DELETE FROM ivr_log WHERE id < (SELECT MAX(id) FROM ivr_log) - 2000")
+    if err:
+        db.set_setting("ivr_last_error", db.now().isoformat() + "\n" + err)
+
+
+def _ivr():
     if SECRET and not hmac.compare_digest(value("key") or "", SECRET):
         return respond("go_to_folder=hangup")
     call_id = value("ApiCallId") or ""

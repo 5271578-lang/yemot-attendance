@@ -66,6 +66,34 @@ def open_requests():
     return out
 
 
+@app.route("/diag")
+def diag():
+    """Read-only, with the requests key: the last phone requests (time, how long, what was sent back, errors)."""
+    import hmac
+    import html
+    import assistant
+    from flask import request, Response
+    if not hmac.compare_digest(request.args.get("key", ""), assistant.read_key()):
+        return Response("not found", status=404)
+    n = min(int(request.args.get("n", 80)), 500)
+    only_err = request.args.get("err") == "1"
+    with db.connect() as c:
+        c.execute("CREATE TABLE IF NOT EXISTS ivr_log (id INTEGER PRIMARY KEY, t TEXT, call TEXT, phone TEXT, ms INTEGER, "
+                  "req TEXT, resp TEXT, err TEXT)")
+        rows = c.execute("SELECT * FROM ivr_log " + ("WHERE err IS NOT NULL " if only_err else "") +
+                         "ORDER BY id DESC LIMIT ?", (n,)).fetchall()
+        slow = c.execute("SELECT COUNT(*), AVG(ms), MAX(ms) FROM ivr_log WHERE t >= ?",
+                         ((db.now().replace(microsecond=0) - __import__("datetime").timedelta(hours=24)).isoformat()[:19],)).fetchone()
+    lines = [f"last error: {db.get_setting('ivr_last_error') or '-'}", "",
+             f"24h: {slow[0]} requests, avg {int(slow[1] or 0)} ms, max {slow[2]} ms", ""]
+    for r in rows:
+        lines.append(f"{r['t']} | {r['call']} | {r['phone']} | {r['ms']}ms | {r['req']} -> {r['resp'][:200]}"
+                     + (f"\n   ERROR: {r['err'][-600:]}" if r["err"] else ""))
+    out = Response("\n".join(lines), mimetype="text/plain; charset=utf-8")
+    out.headers["Cache-Control"] = "no-store, private, max-age=0"
+    return out
+
+
 @app.route("/health")
 def health():
     return "ok"
