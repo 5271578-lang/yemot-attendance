@@ -1423,6 +1423,17 @@ def campaign_page():
                 campaign.replace_catalog(rows)
             msg = f"נקלטו {len(rows)} ספרים" + (" · " + " · ".join(warns[:15]) if warns else "")
             return redirect(url_for("admin.campaign_page", msg=msg))
+        if f.get("cash"):
+            try:
+                amount = float((f.get("amount") or "").replace(",", ""))
+            except ValueError:
+                amount = 0
+            if amount <= 0:
+                return redirect(url_for("admin.campaign_page", msg="סכום לא תקין"))
+            night = int(f["night"]) if (f.get("night") or "").isdigit() else campaign.page_of_time(db.now())
+            campaign.add_cash_gift(amount, f.get("donor", "").strip(), f.get("phone", "").strip(), night,
+                                   f.get("note", "").strip())
+            return redirect(url_for("admin.campaign_page", msg=f"נרשמה תרומה במזומן של {amount:g} ₪ ללילה {night}"))
         if f.get("manual"):
             sku = int(f["sku"])
             b = campaign.book(sku)
@@ -1498,7 +1509,7 @@ def campaign_page():
 <p class="muted">את ההקלטות שומעים במערכת הטלפונים, בתיקייה שבעמודה "הקלטה".</p>{% else %}<p class="muted">אין הודעות.</p>{% endif %}
 <p>תרומות כלליות ששולמו (בלי ספר): <b>{{ gifts|round|int }}</b> ₪</p>
 <h2>הקדשות ותרומות</h2><div class="wrap"><table><tr><th>מק"ט</th><th>ספר</th><th>תורם</th><th>טלפון</th><th>מצב</th><th>שולם</th><th>סופי</th><th>להחזיר</th><th>הקלטה</th><th>זמן</th><th></th></tr>
-{% for d in ded %}{% set x = refunds.get(d.id) %}<tr><td class="num">{{ d.sku or '' }}</td><td>{{ 'תרומה כללית' if not d.sku else (d.title or '?') }}</td><td>{{ d.donor or d.emp_name or '' }}</td><td class="num">{{ d.phone or '' }}</td>
+{% for d in ded %}{% set x = refunds.get(d.id) %}<tr><td class="num">{{ d.sku or '' }}</td><td>{{ ('תרומה כללית' ~ (' במזומן' if d.code == 'cash' else '') ~ (' · לילה ' ~ d.night if d.night else '')) if not d.sku else (d.title or '?') }}</td><td>{{ d.donor or d.emp_name or '' }}</td><td class="num">{{ d.phone or '' }}</td>
 <td class="{{ 'warn' if d.status in ('check','pledge') else '' }}">{{ st.get(d.status, d.status) }}{% if d.code and d.code != 'manual' %} <span class="muted num">({{ d.code }})</span>{% endif %}
 {% if d.details %}<br><span class="muted" style="font-size:12px">{{ approval(d.details) or d.details[:60] }}</span>{% endif %}</td>
 <td>{{ (d.paid or 0)|round|int }}</td><td>{{ x.final if x else '' }}</td><td>{% if x and d.status == 'paid' %}{{ x.refund }}{% if d.refunded_at %} ✓ הוחזר{% endif %}{% endif %}</td>
@@ -1512,13 +1523,17 @@ def campaign_page():
 {% if err %}<pre style="white-space:pre-wrap;direction:ltr;text-align:left" class="warn">{{ err }}</pre>{% endif %}
 <pre style="white-space:pre-wrap;direction:ltr;text-align:left;font-size:12px">{% for x in debug %}{{ x.t }} {{ x.call }} {{ 'IN ' ~ x['in'] if x['in'] else 'OUT ' ~ x.out }}
 {% endfor %}</pre></details>{% endif %}
+<div class="box"><form method="post"><input type="hidden" name="cash" value="1"><b>תרומה במזומן בלי ספר</b>:
+סכום <input name="amount" size="7" class="num" required> ₪ שם התורם <input name="donor"> טלפון <input name="phone" size="11" class="num">
+נספרת ללילה <select name="night"><option value="">הלילה הנוכחי ({{ tonight }})</option>{% for r in rows %}<option value="{{ r.page }}">{{ r.page }}</option>{% endfor %}</select>
+הערה <input name="note"> <button>רישום</button></form></div>
 <div class="box"><form method="post"><input type="hidden" name="manual" value="1"><b>הקדשה ידנית</b> (תרומה שהגיעה שלא דרך הקו):
 מק"ט <input name="sku" size="5" class="num" required> שם התורם <input name="donor"> טלפון <input name="phone" size="11" class="num">
 שולם <input name="paid" size="6" placeholder="אוטומטי"> ₪ הערה <input name="note"> <button>רישום</button></form></div>"""
     return page(body, rows=rows, ded=ded, refunds=refunds, t=totals, st=CAMP_STATUS, fmt=fmt,
                 s={k: campaign.setting(k) for k in campaign.DEFAULTS}, active=campaign.active(), ready=campaign.ready(),
                 debug=json.loads((db.get_setting("camp_debug") or "[]").replace(campaign.API_VALID or "\0", "***"))[::-1], err=db.get_setting("ivr_last_error"),
-                msgs=campaign.messages(), gifts=campaign.gifts_total(), approval=campaign.approval, preview=campaign.preview(), testing=campaign.test_running(), test_price=db.get_setting("campaign_test_price"), test_until=fmt(db.get_setting("campaign_test_until") or "") if campaign.test_running() else "",
+                msgs=campaign.messages(), gifts=campaign.gifts_total(), tonight=campaign.page_of_time(db.now()) or 1, approval=campaign.approval, preview=campaign.preview(), testing=campaign.test_running(), test_price=db.get_setting("campaign_test_price"), test_until=fmt(db.get_setting("campaign_test_until") or "") if campaign.test_running() else "",
                 msg=request.args.get("msg"))
 
 

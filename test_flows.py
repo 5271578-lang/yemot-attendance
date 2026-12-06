@@ -2250,3 +2250,16 @@ def test_agent_api_and_phone_question():
     assert "ענה 2 = מקש 8" in txt
     assert client.post("/agent/request" + k, json={"id": rid, "status": "done", "note": "בוצע"}).get_json()["ok"]
     assert "להוסיף כפתור" not in client.get("/open-requests" + k).get_data(as_text=True)
+
+
+def test_campaign_cash_gift_on_the_site():
+    seed()
+    campaign = camp_setup()
+    at(2026, 12, 6, 14, 0)                                        # night 2 (Saturday night to Sunday 17:00)
+    r = client.post("/admin/campaign", headers=AUTH, data={"cash": "1", "amount": "250", "donor": "Cash Donor", "night": ""})
+    assert r.status_code == 302
+    client.post("/admin/campaign", headers=AUTH, data={"cash": "1", "amount": "100", "night": "3"})
+    g = campaign.gifts_by_page()
+    assert g[2] == 250 and g[3] == 100 and campaign.gifts_total() == 350
+    t = client.get("/admin/campaign", headers=AUTH).get_data(as_text=True)
+    assert "תרומה כללית במזומן · לילה 2" in t and "Cash Donor" in t

@@ -83,6 +83,8 @@ def init():
         for name, kind in BOOK_EXTRA:
             if name not in have:
                 c.execute(f"ALTER TABLE camp_books ADD COLUMN {name} {kind}")
+        if "night" not in {r[1] for r in c.execute("PRAGMA table_info(camp_dedications)")}:
+            c.execute("ALTER TABLE camp_dedications ADD COLUMN night INTEGER")     # a cash donation's night
 
 
 def setting(key):
@@ -365,9 +367,9 @@ def page_of_time(t, pages_list=None):
 def gifts_by_page(pages_list=None):
     out = {}
     with db.connect() as c:
-        rows = c.execute("SELECT paid, created_at FROM camp_dedications WHERE sku=0 AND status IN ('paid','pledge')").fetchall()
+        rows = c.execute("SELECT paid, created_at, night FROM camp_dedications WHERE sku=0 AND status IN ('paid','pledge')").fetchall()
     for g in rows:
-        p = page_of_time(db.parse(g["created_at"]), pages_list)
+        p = g["night"] or page_of_time(db.parse(g["created_at"]), pages_list)
         if p:
             out[p] = out.get(p, 0) + (g["paid"] or 0)
     return out
@@ -465,6 +467,14 @@ def add_gift(phone, employee_id, amount, recording=None, status="paying"):
         return c.execute("INSERT INTO camp_dedications(sku, status, phone, employee_id, recording, paid, created_at) "
                          "VALUES (0,?,?,?,?,?,?)", (status, phone, employee_id, recording, amount,
                                                     db.now().isoformat())).lastrowid
+
+
+def add_cash_gift(amount, donor, phone, night=None, note=""):
+    """A general donation in cash, typed on the admin page. It counts for the given night (default: tonight)."""
+    with db.connect() as c:
+        return c.execute("INSERT INTO camp_dedications(sku, status, phone, donor, paid, created_at, note, code, night) "
+                         "VALUES (0,'paid',?,?,?,?,?,'cash',?)", (phone, donor, amount, db.now().isoformat(), note,
+                                                                   night)).lastrowid
 
 
 def gifts_total():
