@@ -46,6 +46,8 @@ _trips.move_old_short_once()
 _trips.move_old_long_once()
 import campaign  # noqa: E402
 campaign.init()
+import agent  # noqa: E402
+agent.init()
 if not db.get_setting("horaah_only_off"):     # 29/11/2026: Kollel Horaah avrechim (not in Kollel Chatzos) - inactive
     with db.connect() as _c:
         _off = [x[0] for x in _c.execute("SELECT name FROM employees WHERE active=1 AND in_day=1 AND in_night=0 "
@@ -72,9 +74,67 @@ def open_requests():
     from flask import request, Response
     if not hmac.compare_digest(request.args.get("key", ""), assistant.read_key()):
         return Response("not found", status=404)
-    out = Response(assistant.as_text(assistant.requests_list("open")), mimetype="text/plain; charset=utf-8")
+    import agent
+    qs = agent.questions_text()
+    out = Response(assistant.as_text(assistant.requests_list("open")) + ("\n\n--- שאלות ---\n" + qs if qs else ""),
+                   mimetype="text/plain; charset=utf-8")
     out.headers["Cache-Control"] = "no-store, private, max-age=0"      # a ".txt" address was kept by the network cache
     return out
+
+
+def _agent_ok():
+    import hmac
+    import assistant
+    from flask import request
+    return hmac.compare_digest(request.args.get("key", "") or request.headers.get("X-Key", ""), assistant.read_key())
+
+
+@app.route("/agent/employees")
+def agent_employees():
+    from flask import jsonify, Response
+    import agent
+    if not _agent_ok():
+        return Response("not found", status=404)
+    return jsonify(agent.employees())
+
+
+@app.route("/agent/action", methods=["POST"])
+def agent_action():
+    from flask import jsonify, request, Response
+    import agent
+    if not _agent_ok():
+        return Response("not found", status=404)
+    a = request.get_json(force=True, silent=True) or {}
+    try:
+        ok, msg = agent.do(a)
+    except Exception as ex:                      # a bad request must not break anything
+        ok, msg = False, f"{type(ex).__name__}: {ex}"
+    agent.log(a, f"{ok} {msg}")
+    return jsonify({"ok": ok, "message": msg})
+
+
+@app.route("/agent/request", methods=["POST"])
+def agent_request():
+    from flask import jsonify, request, Response
+    import agent
+    if not _agent_ok():
+        return Response("not found", status=404)
+    a = request.get_json(force=True, silent=True) or {}
+    ok = agent.set_request(a.get("id"), a.get("status", "done"), a.get("note"))
+    agent.log({"request": a}, ok)
+    return jsonify({"ok": ok})
+
+
+@app.route("/agent/question", methods=["POST"])
+def agent_question():
+    from flask import jsonify, request, Response
+    import agent
+    if not _agent_ok():
+        return Response("not found", status=404)
+    a = request.get_json(force=True, silent=True) or {}
+    qid = agent.ask(a.get("request_id"), a.get("text", ""), a.get("options"), a.get("employee_id"))
+    agent.log({"question": a}, qid)
+    return jsonify({"ok": bool(qid), "id": qid})
 
 
 @app.route("/diag")

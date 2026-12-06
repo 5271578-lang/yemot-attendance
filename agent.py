@@ -1,0 +1,175 @@
+"""The scheduled helper (Claude, a few times a day) works on the managers' phone requests (9 -> 9 -> 2) through
+these key-protected addresses, with the same key as /open-requests:
+
+  GET  /agent/employees                 the avrechim (id, name, number) to know who a request means
+  POST /agent/action    {json}          a data action, the same ones a manager has on the phone (see do())
+  POST /agent/request   {id, status, note}      mark a request done / still open, with a note
+  POST /agent/question  {request_id, text, options:{"1": "...", "2": "..."}}   ask the manager on the phone
+  GET  /open-requests                   the open requests, with the questions and their answers
+
+On the phone, the manager who left the request hears the question right after signing in and answers with a key.
+"""
+import json
+
+import db
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS agent_questions (
+    id INTEGER PRIMARY KEY,
+    request_id INTEGER,
+    employee_id INTEGER NOT NULL,
+    text TEXT NOT NULL,
+    options TEXT NOT NULL,             -- JSON {"1": "...", "2": "..."}
+    created_at TEXT NOT NULL,
+    answer TEXT,                       -- the key pressed
+    answer_text TEXT,
+    answered_at TEXT
+);
+CREATE TABLE IF NOT EXISTS agent_log (
+    id INTEGER PRIMARY KEY,
+    t TEXT NOT NULL,
+    what TEXT NOT NULL,
+    result TEXT
+);
+"""
+
+
+def init():
+    with db.connect() as c:
+        c.executescript(SCHEMA)
+
+
+def log(what, result):
+    with db.connect() as c:
+        c.execute("INSERT INTO agent_log(t, what, result) VALUES (?,?,?)",
+                  (db.now().isoformat(), json.dumps(what, ensure_ascii=False)[:2000], str(result)[:1000]))
+
+
+def employees():
+    with db.connect() as c:
+        return [dict(id=e["id"], name=e["name"], emp_number=e["emp_number"], active=e["active"], role=e["role"],
+                     in_night=e["in_night"], in_day=e["in_day"], phone=e["phone"])
+                for e in c.execute("SELECT * FROM employees ORDER BY name")]
+
+
+def _emp(eid):
+    with db.connect() as c:
+        return c.execute("SELECT * FROM employees WHERE id=?", (int(eid),)).fetchone()
+
+
+def do(a):
+    """One action. Returns (ok, message). The same actions and code as the phone's voice actions (9 -> 9 -> 1).
+      attendance  {employee_id, date: morning of the night YYYY-MM-DD, whole: true | in: "HH:MM", out: "HH:MM",
+                   meron: true (also mark the night as Meron)}
+      meron       {employee_id, date}
+      gift        {employee_id, amount}                  a separate bonus this month
+      full_month  {employee_id, meron: bool}
+      undo_fill   {employee_id}
+      tefila_add  {employee_id, day}
+    """
+    from datetime import date as _date
+    import corrections
+    import ivr
+    import schedule
+    import tefila
+    kind = a.get("action")
+    e = _emp(a.get("employee_id", 0)) if a.get("employee_id") is not None else None
+    if e is None:
+        return False, "no such employee_id"
+    eid = e["id"]
+    if kind == "attendance":
+        d = _date.fromisoformat(a["date"])
+        x = {"kind": "attendance", "eid": eid, "date": d.isoformat(), "whole": bool(a.get("whole")),
+             "in": _hm(a.get("in")), "out": _hm(a.get("out"))}
+        if not (x["whole"] or x["in"] or x["out"]):
+            return False, "whole, in or out is needed"
+        ok = ivr.do_attendance(x)
+        if ok and a.get("meron"):
+            ok = corrections.set_meron(eid, d)
+            return ok, "attendance and Meron set" if ok else "attendance set, Meron failed"
+        return ok, "attendance set" if ok else "attendance failed"
+    if kind == "meron":
+        ok = corrections.set_meron(eid, _date.fromisoformat(a["date"]))
+        return ok, "Meron set" if ok else "no clock-in that night"
+    if kind == "gift":
+        amount = float(a["amount"])
+        hy, hm = schedule.night_month_of(schedule.session_date(db.now()))
+        with db.connect() as c:
+            c.execute("INSERT INTO gifts(employee_id, heb_year, heb_month, amount, note, created_at) VALUES (?,?,?,?,?,?)",
+                      (eid, hy, hm, amount, a.get("note") or "נוסף מבקשה בקו", db.now().isoformat()))
+        return True, f"bonus {amount} added"
+    if kind == "full_month":
+        hy, hm = schedule.night_month_of(schedule.session_date(db.now()))
+        corrections.full_month(eid, hy, hm, meron=bool(a.get("meron")))
+        return True, "full month filled"
+    if kind == "undo_fill":
+        f = corrections.last_fill_any(eid)
+        if f is None:
+            return False, "no fill to undo"
+        corrections.undo_fill(eid, f["heb_year"], f["heb_month"])
+        return True, "fill undone"
+    if kind == "tefila_add":
+        new = tefila.add_manual(eid, _date.fromisoformat(a["day"]), eid)
+        return True, "entry added" if new else "entry was already there"
+    return False, f"unknown action {kind}"
+
+
+def _hm(v):
+    if not v:
+        return None
+    h, m = str(v).split(":")
+    return [int(h), int(m)]
+
+
+def set_request(rid, status, note):
+    with db.connect() as c:
+        n = c.execute("UPDATE change_requests SET status=?, note=? WHERE id=?", (status, note, int(rid))).rowcount
+    return bool(n)
+
+
+def ask(request_id, text, options, employee_id=None):
+    if employee_id is None:
+        with db.connect() as c:
+            row = c.execute("SELECT employee_id FROM change_requests WHERE id=?", (int(request_id),)).fetchone()
+        if not row:
+            return None
+        employee_id = row["employee_id"]
+    opts = {str(k): str(v) for k, v in (options or {}).items() if str(k) in "12345678"}
+    if not opts:
+        opts = {"1": "כן", "2": "לא"}
+    with db.connect() as c:
+        return c.execute("INSERT INTO agent_questions(request_id, employee_id, text, options, created_at) "
+                         "VALUES (?,?,?,?,?)", (request_id, employee_id, text, json.dumps(opts, ensure_ascii=False),
+                                                db.now().isoformat())).lastrowid
+
+
+def pending_for(emp_id):
+    with db.connect() as c:
+        return c.execute("SELECT * FROM agent_questions WHERE employee_id=? AND answer IS NULL ORDER BY id",
+                         (emp_id,)).fetchall()
+
+
+def answer(qid, key):
+    with db.connect() as c:
+        q = c.execute("SELECT * FROM agent_questions WHERE id=?", (qid,)).fetchone()
+        if not q:
+            return False
+        txt = json.loads(q["options"]).get(key)
+        if txt is None:
+            return False
+        c.execute("UPDATE agent_questions SET answer=?, answer_text=?, answered_at=? WHERE id=?",
+                  (key, txt, db.now().isoformat(), qid))
+    return True
+
+
+def questions_text(request_ids=None):
+    with db.connect() as c:
+        rows = c.execute("SELECT * FROM agent_questions ORDER BY id DESC LIMIT 60").fetchall()
+    out = []
+    for q in rows:
+        if request_ids is not None and q["request_id"] not in request_ids and q["answer"] is None:
+            continue
+        state = f'ענה {q["answer"]} = {q["answer_text"]} ({q["answered_at"][:16].replace("T", " ")})' if q["answer"] \
+            else "עוד לא ענה"
+        out.append(f'שאלה {q["id"]} על בקשה #{q["request_id"]}: {q["text"]} | {state}')
+    return "\n".join(out)

@@ -50,6 +50,8 @@ def seed():
         c.execute("DELETE FROM settings WHERE key IN ('campaign_test_until', 'campaign_test_price', 'ivr_last_error', 'camp_debug')")
         c.execute("INSERT INTO settings(key, value) VALUES ('campaign_end', '2000-01-01T00:00')")   # off unless a test sets it
         c.execute("DELETE FROM camp_dedications")
+        c.execute("DELETE FROM agent_questions")
+        c.execute("DELETE FROM change_requests")
         c.execute("DELETE FROM camp_books")
         for t in ("moreshet_ledger", "moreshet_cycles", "change_requests", "moreshet_reports", "gifts", "tefila_draws", "tefila_entries", "trip_signups", "message_recipients", "messages", "attendance", "corrections", "shuttle_runs", "bonuses",
                   "uman", "call_sessions", "employees"):
@@ -2200,3 +2202,50 @@ def test_campaign_pauses_between_sentences():
     assert "t-שלום וברכה, וחנוכה שמח,.t-הגעתם" in t and "הקישו 1,.t-" in t
     c = Call("0503333331"); c.start()
     assert "t-לעדכון כניסה הקישו 1.t-" in c.press("*")          # the kollel menu: as before
+
+
+def test_campaign_star_first_and_key_7_in_kollel_hours():
+    seed()
+    camp_setup()
+    at(2026, 12, 6, 14, 0)
+    t = Call("0503333331").start()
+    assert t.index("לתפריט הכולל הקישו כוכבית") < t.index("שלום וברכה, וחנוכה שמח")
+    at(2026, 12, 7, 2, 0)                                         # kollel hours: the kollel menu, with 7
+    c = menu_call("0503333331")
+    assert "לקמפיין אוצר הספרים הקישו 7" in c.last
+    t = c.press("7")
+    assert "מוסיף והולך" in t
+    assert "הלילה הנוכחי הקישו 0" in c.press("4")
+    assert "לילה 3" in c.press("0")                              # 0 = tonight, not back to the menu
+
+
+def test_agent_api_and_phone_question():
+    seed()
+    import assistant
+    k = "?key=" + assistant.read_key()
+    assert client.get("/agent/employees?key=bad").status_code == 404
+    emps = client.get("/agent/employees" + k).get_json()
+    a1 = next(e for e in emps if e["phone"] == "0503333331")
+    at(2026, 11, 17, 12, 0)
+    r = client.post("/agent/action" + k, json={"action": "attendance", "employee_id": a1["id"], "date": "2026-11-16",
+                                                "whole": True, "meron": True}).get_json()
+    assert r["ok"], r
+    with db.connect() as c:
+        row = c.execute("SELECT * FROM attendance WHERE employee_id=? ORDER BY id DESC", (a1["id"],)).fetchone()
+    assert row["meron"] == 1 and row["clock_out"]
+    assert not client.post("/agent/action" + k, json={"action": "nope", "employee_id": a1["id"]}).get_json()["ok"]
+    mgr = next(e for e in emps if e["phone"] == "0502222222")
+    with db.connect() as c:
+        rid = c.execute("INSERT INTO change_requests(employee_id, created_at, text) VALUES (?,?,?)",
+                        (mgr["id"], db.now().isoformat(), "להוסיף כפתור")).lastrowid
+    q = client.post("/agent/question" + k, json={"request_id": rid, "text": "באיזה מקש",
+                                                  "options": {"1": "מקש 7", "2": "מקש 8"}}).get_json()
+    assert q["ok"]
+    c = Call("0502222222")
+    t = c.start()
+    assert "יש לך שאלה על הבקשה שהשארת בקו, מספר" in t and "מקש 7, הקישו 1" in t
+    assert "התשובה נשמרה" in c.press("2")
+    txt = client.get("/open-requests" + k).get_data(as_text=True)
+    assert "ענה 2 = מקש 8" in txt
+    assert client.post("/agent/request" + k, json={"id": rid, "status": "done", "note": "בוצע"}).get_json()["ok"]
+    assert "להוסיף כפתור" not in client.get("/open-requests" + k).get_data(as_text=True)

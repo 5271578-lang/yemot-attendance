@@ -17,6 +17,7 @@ from datetime import datetime, timedelta
 
 from flask import Blueprint, Response, request
 
+import agent
 import assistant
 import campaign
 import json
@@ -141,7 +142,10 @@ class Reply:
         return "&".join(out)
 
 
-NO_GLOBAL_BACK = {"main_choice", "login_phone", "login_pin", "prev_exit_answer", "fix_time", "uman_answer",
+NO_GLOBAL_BACK = {"camp_choice", "camp_page_pick", "camp_cat_pick", "camp_page_menu", "camp_status_pick",
+                  "camp_sku", "camp_confirm", "camp_after", "camp_gift_amount", "camp_gift_confirm", "camp_paid",
+                  "camp_recorded", "camp_msg_recorded", "agent_q",
+                  "main_choice", "login_phone", "login_pin", "prev_exit_answer", "fix_time", "uman_answer",
                   "waiting_choice", "recorded"}
 
 
@@ -329,6 +333,8 @@ def start(r):
         r.s["data"]["camp_emp"] = emps[0]["id"] if len(emps) == 1 else None
         r.s["data"]["caller"] = caller
         r.s["data"]["in_camp"] = True                      # the campaign texts: a pause between sentences
+        if len(emps) == 1:
+            r.say(CAMP["menu_emp"])                        # first thing: avrechim can go to their menu at once
         r.say(CAMP["welcome"])
         return camp_menu(r)
     if len(emps) == 1:
@@ -506,6 +512,11 @@ def main_menu(r):
     if money.route_now(emp) and not r.s["data"].get("money_routed"):
         r.s["data"]["money_routed"] = True                 # once a call: 0 then gives the usual menu
         return money_menu(r)
+    if is_manager(emp):
+        skip = r.s["data"].get("agent_skip", [])
+        qs = [q for q in agent.pending_for(emp["id"]) if q["id"] not in skip]
+        if qs:
+            return agent_question(r, qs[0])
     txt, keys = r.t("menu_main"), ["1", "2", "4", "5", "6", "9", "*"]
     if emp["is_driver"]:
         txt += ". " + r.t("menu_driver")
@@ -519,6 +530,10 @@ def main_menu(r):
         rest += ". " + trip["menu"].get(r.lang, trip["menu"]["he"])
         keys.append(trip["key"])
         shown.add(trip["key"])
+    if campaign.active() and CAMP_KEY not in shown:
+        rest += ". " + CAMP["main_line"]
+        keys.append(CAMP_KEY)
+        shown.add(CAMP_KEY)
     if moreshet.is_member(emp):
         rest += ". " + r.t("moreshet_menu_line")
         keys.append("0")
@@ -548,6 +563,10 @@ def main_choice(r, answer):
         return main_menu(r)
     if answer in actions and (answer != "3" or emp["is_driver"]):
         return actions[answer](r)
+    if answer == CAMP_KEY and campaign.active() and not any(t["key"] == CAMP_KEY for t in trips.open_trips(emp)):
+        r.s["data"].update(camp_emp=emp["id"], caller=db.normalize_phone(value("ApiPhone") or ""), in_camp=True)
+        r.say(CAMP["welcome"])
+        return camp_menu(r)
     if answer == tefila.CAMPAIGN["key"] and (tefila.campaign_day(emp) or (is_manager(emp) and tefila.manager_period())):
         return tefila_start(r)
     if is_manager(emp):
@@ -2733,7 +2752,10 @@ def notify(msg_id, by_tzintuk=False):
 # ---- Chanukah campaign: Otzar HaSfarim (campaign.py) -------------------------------
 # Hebrew only. Reached before sign-in: everyone, at any hour, except avrechim in kollel hours.
 
+CAMP_KEY = "7"          # in the kollel menu while the campaign runs (a trip open for registration keeps 7)
+
 CAMP = {
+    "main_line": "לקמפיין אוצר הספרים הקישו 7",
     "welcome": "שלום וברכה, וחנוכה שמח. הגעתם לקמפיין מוסיף והולך של אוצר הספרים נחלת אבות",
     "menu": "להסבר על המבצע הקישו 1. לשמיעת מצב הקמפיין הקישו 2. לתרומת ספר לפי מספר הספר בקטלוג הקישו 3. "
             "לשמיעת הקטלוג הקישו 4. לתרומה בסכום לבחירתכם, בלי ספר, הקישו 5. להצעות, הארות ובקשת ספרים מסוימים, הקישו 6",
@@ -3071,3 +3093,26 @@ def camp_page_menu(r, answer, page, cat=None):
     if answer == "4":
         return camp_ask_sku(r)
     camp_menu(r)
+
+
+# ---- questions from the scheduled helper (agent.py) -----------------------------------
+
+def agent_question(r, q):
+    opts = json.loads(q["options"])
+    txt = (f"יש לך שאלה על הבקשה שהשארת בקו, מספר {q['request_id']}. {q['text']}. "
+           + ". ".join(f"{v}, הקישו {k}" for k, v in opts.items())
+           + ". לשמיעה חוזרת הקישו 9. לדילוג הקישו 0")
+    r.ask("agent_q", txt, allowed=list(opts) + ["9", "0"], timeout=10, qid=q["id"])
+
+
+@step
+def agent_q(r, answer, qid):
+    if answer == "9":
+        q = next((x for x in agent.pending_for(r.s["employee_id"]) if x["id"] == qid), None)
+        if q:
+            return agent_question(r, q)
+    elif answer and answer != "0" and agent.answer(qid, answer):
+        r.say("התשובה נשמרה, תודה")
+    else:
+        r.s["data"]["agent_skip"] = r.s["data"].get("agent_skip", []) + [qid]
+    main_menu(r)
