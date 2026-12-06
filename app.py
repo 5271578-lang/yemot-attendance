@@ -158,7 +158,7 @@ def diag():
     import ivr as _ivr_mod
     try:
         with open(_ivr_mod.TRACE_FILE, encoding="utf-8") as f:
-            tail = f.read()[-12000:].splitlines()[-int(request.args.get("t", 60)):]
+            tail = f.read()[-60000:].splitlines()[-int(request.args.get("t", 60)):]
     except OSError:
         tail = ["(no trace yet)"]
     lines = ["--- trace (last lines) ---"] + tail + ["", f"last error: {db.get_setting('ivr_last_error') or '-'}", "",

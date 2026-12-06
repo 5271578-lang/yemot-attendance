@@ -187,6 +187,7 @@ def ivr():
     t0 = time.monotonic()
     err = None
     tag = f"{os.getpid()} {(value('ApiCallId') or '')[-6:]} {value('ApiPhone')} {db.now().strftime('%H:%M:%S')}"
+    _INFLIGHT[threading.get_ident()] = [time.monotonic(), tag, False]
     trace(f"START {tag} {json.dumps({k: request.values.getlist(k)[-1] for k in request.values if k.startswith('v') or k in ('hangup',)}, ensure_ascii=False)[:200]}")
     try:
         out = _ivr()
@@ -194,6 +195,7 @@ def ivr():
         err = traceback.format_exc()[-3000:]
         out = respond("id_list_message=t-אירעה תקלה. נסו שוב בעוד רגע&go_to_folder=hangup")
     ms = int((time.monotonic() - t0) * 1000)
+    _INFLIGHT.pop(threading.get_ident(), None)
     trace(f"END   {tag} {ms}ms" + (" ERROR" if err else ""))
     try:
         _diag_log(ms, out, err)
@@ -203,6 +205,31 @@ def ivr():
 
 
 TRACE_FILE = os.path.join(os.path.dirname(db.DB_PATH) or ".", "ivr_trace.log")
+_INFLIGHT = {}          # thread id -> [start (monotonic), tag, dumped]
+
+
+def _watchdog():
+    """A phone request still running after 12 seconds: write where every thread of this worker is, once."""
+    import sys
+    import time
+    import traceback
+    while True:
+        time.sleep(4)
+        try:
+            now = time.monotonic()
+            for tid, item in list(_INFLIGHT.items()):
+                if not item[2] and now - item[0] > 12:
+                    item[2] = True
+                    lines = [f"STUCK {item[1]} for {int(now - item[0])}s (thread {tid}) - all threads of pid {os.getpid()}:"]
+                    for t2, frame in sys._current_frames().items():
+                        lines.append(f"  --- thread {t2}{' (the stuck one)' if t2 == tid else ''}")
+                        lines += ["    " + x.rstrip().replace("\n", "\n    ") for x in traceback.format_stack(frame)[-12:]]
+                    trace("\n".join(lines))
+        except Exception as ex:
+            trace(f"WATCHDOG {type(ex).__name__}: {ex}")
+
+
+threading.Thread(target=_watchdog, daemon=True, name="ivr-watchdog").start()
 
 
 def trace(line):
