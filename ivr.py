@@ -328,6 +328,13 @@ def start(r):
     r.s["data"]["call_start"] = db.now().isoformat()
     caller = db.normalize_phone(value("ApiPhone") or "")
     emps = find_by_phone(caller) if caller else []
+    if len(emps) == 1 and not schedule.removed_by_rule(emps[0], schedule.session_date(db.now())) and \
+            (urgent_waiting(emps[0]["id"]) or unheard(emps[0]["id"])):
+        # a message is waiting: offered first thing, without the welcome (he may be about to press 1 for clock-in)
+        r.s["employee_id"] = emps[0]["id"]
+        r.s["data"]["own_phone"] = True
+        r.s["data"]["lang"] = emps[0]["language"] if emps[0]["language"] in LANGUAGES else "he"
+        return menu_or_waiting(r)
     if campaign.active_for(emps) and not (len(emps) == 1 and schedule.clock_in_open(emps[0], db.now())
                                           and not campaign.test_running()):
         r.s["data"]["camp_emp"] = emps[0]["id"] if len(emps) == 1 else None

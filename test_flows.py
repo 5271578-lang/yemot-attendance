@@ -115,7 +115,7 @@ class Call:
 def menu_call(phone):
     c = Call(phone)
     t = c.start()
-    if "להמשך לקו הקישו 2" in t:                                   # messages waiting: skip to the menu
+    if "לדילוג הקישו 2" in t and "הודע" in t:                     # messages waiting: skip to the menu
         t = c.press("2")
     assert "לעדכון כניסה הקישו 1" in t, t
     return c
@@ -1398,16 +1398,17 @@ def test_waiting_messages_and_newest_first():
         NOW[0] += timedelta(minutes=5)
     w = Call("0503333331")
     t = w.start()
-    assert "קיבלת 2 הודעות חדשות, האחרונה מאת Site Mgr A" in t and "להמשך לקו הקישו 2" in t
-    assert "קיבלת" not in Call("0503333331").start()                # announced only on the first call
+    assert t.startswith("read=t-יש לך 2 הודעות חדשות, האחרונה מאת Site Mgr A") and "לדילוג הקישו 2" in t
+    assert "שלום וברכה" not in t                                     # no welcome before the message offer
+    assert "הודעות חדשות" not in Call("0503333331").start()          # announced only on the first call
     c = menu_call("0502222222"); c.press("4"); c.press("2"); c.press("4"); c.press("/8/third.wav")
-    assert "קיבלת הודעה מאת Site Mgr A" in Call("0503333331").start()  # a new message is announced again
+    assert "יש לך הודעה חדשה מאת Site Mgr A" in Call("0503333331").start()  # a new message is announced again
     w = menu_call("0503333331"); w.press("4")
     assert "1 מתוך 3" in w.press("1") and "f-/8/third" in w.last     # newest first
     assert "f-/8/new" in w.press("2")
     assert "f-/8/old" in w.press("2")
     w = Call("0503333331")
-    assert "קיבלת" not in w.start()                                  # all heard: straight to the menu
+    assert "הודעה חדשה" not in w.start()                             # all heard: straight to the menu
 
 
 def test_meron_group_in_settings():
