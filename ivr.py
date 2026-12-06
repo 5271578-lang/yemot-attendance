@@ -225,6 +225,10 @@ def _watchdog():
                         lines.append(f"  --- thread {t2}{' (the stuck one)' if t2 == tid else ''}")
                         lines += ["    " + x.rstrip().replace("\n", "\n    ") for x in traceback.format_stack(frame)[-12:]]
                     trace("\n".join(lines))
+                if now - item[0] > 40:
+                    # still stuck: end this worker; gunicorn starts a fresh one at once (the other worker goes on)
+                    trace(f"RESTART pid {os.getpid()}: {item[1]} stuck for {int(now - item[0])}s")
+                    os._exit(1)
         except Exception as ex:
             trace(f"WATCHDOG {type(ex).__name__}: {ex}")
 
