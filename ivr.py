@@ -2802,7 +2802,7 @@ CAMP = {
     "ask_sku": "הקישו את מספר הספר בקטלוג, ארבע ספרות",
     "no_book": "אין בקטלוג ספר עם המספר הזה",
     "taken": "הספר הזה כבר נתרם. נשמח אם תבחרו ספר אחר",
-    "chosen": "בחרתם ב{title}, מספרי לילה {page}. מחירו {price} שקלים. לפי ההנחה של עכשיו תשלמו {pay} שקלים. "
+    "chosen": "בחרתם ב{title}, מספרי {day}. מחירו {price} שקלים. לפי ההנחה של עכשיו תשלמו {pay} שקלים. "
               "בסיום הקמפיין תיקבע ההנחה הסופית, ואם היא תגדל, ההפרש יוחזר לכרטיס שלכם. "
               "לאישור הקישו 1. לבחירת ספר אחר הקישו 2",
     "record": "אחרי הצליל, אמרו את נוסח ההקדשה שיופיע על הספר, ובסיום הקישו סולמית",
@@ -2822,15 +2822,24 @@ CAMP = {
     "msg_record": "נשמח לשמוע הצעות, הארות ובקשות לספרים מסוימים. אחרי הצליל, השאירו את ההודעה, ובסיום הקישו סולמית",
     "msg_saved": "ההודעה נשמרה ותועבר להנהלה. תודה",
     "no_catalog": "הקטלוג עוד לא הועלה. אפשר לחזור מאוחר יותר",
-    "ask_page": "לספרי הלילה הנוכחי הקישו 0. ללילה אחר הקישו את מספר הלילה, מ 1 עד {n}",
-    "page_head": "לילה {page}. ההנחה בספרי הלילה הזה כרגע {disc} אחוז",
-    "status_more": "למצב של לילה אחר הקישו את מספר הלילה, מ 1 עד {n}. לתפריט הקמפיין הקישו 0",
+    "ask_page": "לספרי היום הנוכחי הקישו 0. ליום אחר הקישו את מספר היום, מ 1 עד {n}",
+    "page_head": "{day}. ההנחה בספרי היום הזה כרגע {disc} אחוז",
+    "status_more": "למצב של יום אחר הקישו את מספר היום, מ 1 עד {n}. לתפריט הקמפיין הקישו 0",
     "cat_item": "לקטגוריית {cat} הקישו {k}",
-    "cat_all": "לכל ספרי הלילה הקישו 0",
+    "cat_all": "לכל ספרי היום הקישו 0",
     "cat_head": "קטגוריית {cat}",
     "page_book": "ספר {sku}, {title}, {price} שקלים, {state}",
-    "page_menu": "לשמיעה חוזרת הקישו 1. לקטגוריה אחרת הקישו 2. ללילה אחר הקישו 3. לתרומת ספר הקישו 4. לתפריט הקמפיין הקישו 0",
+    "page_menu": "לשמיעה חוזרת הקישו 1. לקטגוריה אחרת הקישו 2. ליום אחר הקישו 3. לתרומת ספר הקישו 4. לתפריט הקמפיין הקישו 0",
 }
+
+
+NER = ["ראשון", "שני", "שלישי", "רביעי", "חמישי", "שישי", "שביעי", "שמיני"]
+NER_DAY = [f"נר {x}" for x in NER]
+
+
+def day_name(page):
+    """Page n of the catalog = the n-th day of Chanuka: 'נר שלישי של חנוכה'."""
+    return f"נר {NER[page - 1]} של חנוכה" if 1 <= page <= 8 else f"יום {page}"
 
 
 def _pc(x):
@@ -2918,7 +2927,7 @@ def camp_explain():
     return ("בית הלל אומרים מוסיף והולך, ובית שמאי אומרים פוחת והולך, ואצלנו הם נפגשים. " + pages_txt +
             f"על כל ספר שתתרמו, נשלים אנחנו חלק מהמחיר. בעמוד הראשון אנחנו משלימים {_pc(base)} אחוז. "
             f"כל עמוד שיוקדשו בו {_pc(target)} אחוז מהספרים, או {_pc(target)} אחוז משווי הספרים שבו, "
-            f"מוסיף עוד {_pc(step_)} אחוז לכל העמודים שאחריו. תרומה בלי ספר נספרת בשווי העמוד של אותו לילה. "
+            f"מוסיף עוד {_pc(step_)} אחוז לכל העמודים שאחריו. תרומה בלי ספר נספרת בשווי העמוד של אותו יום. "
             f"אפשר לתרום כל ספר מכל עמוד, בכל יום מימי החנוכה. בתרומה משלמים לפי ההנחה של אותו רגע. "
             "במוצאי חנוכה נקבעת ההנחה הסופית של כל עמוד, וההפרש מוחזר לכרטיס. הסכום יכול רק לרדת")
 
@@ -2934,24 +2943,24 @@ def camp_status(page=None):
         out.append(f"עד עכשיו נתרמו {done} ספרים מתוך {total}")
         full = [str(x["page"]) for x in rows if x["filled"]]
         if full and len(full) == len(rows):
-            out.append("כל הלילות התמלאו")
+            out.append("כל הימים התמלאו")
         elif full:
-            out.append(("הלילה שכבר התמלא: " if len(full) == 1 else "לילות שכבר התמלאו: ") + ", ".join(full))
+            out.append(("היום שכבר התמלא: " if len(full) == 1 else "ימים שכבר התמלאו: ") + ", ".join(NER_DAY[int(x) - 1] if 0 < int(x) <= 8 else x for x in full))
         page = campaign.page_of_time(db.now(), [x["page"] for x in rows])
-        out.append("מצב הלילה הנוכחי")
+        out.append("מצב היום הנוכחי")
     f = next((x for x in rows if x["page"] == page), None)
     if f:
-        out.append(f"לילה {f['page']}. נתרמו {f['done']} מתוך {f['books']} ספרים, ונאספו "
+        out.append(f"{day_name(f['page'])}. נתרמו {f['done']} מתוך {f['books']} ספרים, ונאספו "
                    f"{campaign.money(f['got_value'])} שקלים מתוך {campaign.money(f['page_value'])}. "
-                   f"ההנחה בספרי הלילה הזה כרגע {_pc(f['discount'])} אחוז")
+                   f"ההנחה בספרי היום הזה כרגע {_pc(f['discount'])} אחוז")
         if f["filled"]:
-            out.append("הלילה הזה כבר התמלא, וכל הלילות שאחריו עלו בעוד "
+            out.append("היום הזה כבר התמלא, וכל הימים שאחריו עלו בעוד "
                        f"{_pc(campaign.pct('campaign_step'))} אחוז הנחה")
         else:
             left = f["need"] - f["done"]
             left_value = max(1, campaign.money(f["need_value"] - f["got_value"]))
             out.append(f"עוד {left} {'ספר' if left == 1 else 'ספרים'}, או תרומות בשווי {left_value} שקלים, "
-                       f"וכל הלילות שאחריו עולים בעוד {_pc(campaign.pct('campaign_step'))} אחוז הנחה")
+                       f"וכל הימים שאחריו עולים בעוד {_pc(campaign.pct('campaign_step'))} אחוז הנחה")
     return ". ".join(out)
 
 
@@ -2988,7 +2997,7 @@ def camp_sku(r, answer):
     if campaign.taken(b["sku"]):
         r.say(CAMP["taken"])
         return camp_ask_sku(r)
-    r.ask("camp_confirm", CAMP["chosen"].format(title=b["title"], page=b["page"], price=campaign.money(b["price"]),
+    r.ask("camp_confirm", CAMP["chosen"].format(title=b["title"], day=day_name(b["page"]), price=campaign.money(b["price"]),
                                                  pay=campaign.pay_now(b)),
           allowed=["1", "2"], sku=b["sku"])
 
@@ -3088,7 +3097,7 @@ def camp_page_cats(page):
 def camp_categories(r, page):
     cats = camp_page_cats(page)
     rows = campaign.summary()
-    r.say(CAMP["page_head"].format(page=page, disc=_pc(campaign.discount_of_page(page, rows))))
+    r.say(CAMP["page_head"].format(day=day_name(page), disc=_pc(campaign.discount_of_page(page, rows))))
     if len(cats) < 2:
         return camp_page(r, page, None)
     txt = ". ".join(CAMP["cat_item"].format(cat=_spoken(c), k=i) for i, c in enumerate(cats, 1))

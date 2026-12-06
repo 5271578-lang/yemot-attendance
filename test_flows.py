@@ -1991,15 +1991,15 @@ def test_campaign_line_for_everyone_and_kollel_hours():
     t = c.start()
     assert "לאברכי הכולל, לכניסה למערכת" in t
     assert "נתרמו 0 ספרים מתוך 30" in c.press("2")
-    assert "מצב הלילה הנוכחי,.t-לילה 2,.t-נתרמו 0 מתוך 10 ספרים" in c.last and "נאספו 0 שקלים מתוך 1000" in c.last
-    assert "למצב של לילה אחר" in c.last
+    assert "מצב היום הנוכחי,.t-נר שני של חנוכה,.t-נתרמו 0 מתוך 10 ספרים" in c.last and "נאספו 0 שקלים מתוך 1000" in c.last
+    assert "למצב של יום אחר" in c.last
     t = c.press("1")
-    assert "לילה 1,.t-נתרמו 0" in t and "עד עכשיו" not in t and "למצב של לילה אחר" in t
+    assert "נר ראשון של חנוכה,.t-נתרמו 0" in t and "עד עכשיו" not in t and "למצב של יום אחר" in t
     assert "להסבר על המבצע" in c.press("0")
     t = c.press("4")
-    assert "הלילה הנוכחי הקישו 0" in t and "מ 1 עד 3" in t
+    assert "היום הנוכחי הקישו 0" in t and "מ 1 עד 3" in t
     t = c.press("2")
-    assert "לילה 2" in t and "ספר 1 2 0 1" in t and "פנוי לתרומה" in t
+    assert "נר שני של חנוכה" in t and "ספר 1 2 0 1" in t and "פנוי לתרומה" in t
     assert "לקטגוריה אחרת הקישו 2" in t
     at(2026, 12, 7, 2, 0)                                         # kollel hours: the avrech gets his kollel menu
     menu_call("0503333331")
@@ -2020,7 +2020,7 @@ def test_campaign_dedication_and_payment(monkeypatch):
     assert "ארבע ספרות" in c.press("3")
     assert "אין בקטלוג" in c.press("9999")
     t = c.press("1203")
-    assert "Book 2 3" in t and "מחירו 100 שקלים" in t and "תשלמו 75 שקלים" in t and "מספרי לילה 2" in t
+    assert "Book 2 3" in t and "מחירו 100 שקלים" in t and "תשלמו 75 שקלים" in t and "מספרי נר שני של חנוכה" in t
     assert ",record," in c.press("1")
     t = c.press("/8/camp1.wav")
     assert "credit_card=nedarim_plus,75,,12,1,,,7000000," in t and "עד 12 תשלומים" in t and t.endswith(",GoBack")
@@ -2159,11 +2159,11 @@ def test_campaign_catalog_by_night_and_category():
     c = Call("0599999999"); c.start()
     c.press("4")
     t = c.press("0")
-    assert "לילה 2" in t and "לקטגוריית תורה הקישו 1" in t and "לקטגוריית מדרשים הקישו 2" in t
+    assert "נר שני של חנוכה" in t and "לקטגוריית תורה הקישו 1" in t and "לקטגוריית מדרשים הקישו 2" in t
     t = c.press("2")
     assert "קטגוריית מדרשים" in t and "D" in t and ", C," not in t
     t = c.press("3")
-    assert "ללילה אחר" in t
+    assert "ליום אחר" in t
     t = c.press("1")
     assert "לקטגוריית שות ראשונים הקישו 1" in t
     t = c.press("0")
@@ -2216,8 +2216,8 @@ def test_campaign_star_first_and_key_7_in_kollel_hours():
     assert "לקמפיין אוצר הספרים הקישו 7" in c.last
     t = c.press("7")
     assert "מוסיף והולך" in t
-    assert "הלילה הנוכחי הקישו 0" in c.press("4")
-    assert "לילה 3" in c.press("0")                              # 0 = tonight, not back to the menu
+    assert "היום הנוכחי הקישו 0" in c.press("4")
+    assert "נר שלישי של חנוכה" in c.press("0")                              # 0 = tonight, not back to the menu
 
 
 def test_agent_api_and_phone_question():
