@@ -42,12 +42,15 @@ def enabled():
     return bool(s["to"] and s["user"] and s["password"])
 
 
-# The end-of-month comparison summaries (each one a separate e-mail): (percent bonus, zrizin makdimim, title)
+# The end-of-month comparison summaries (each one a separate e-mail): (percent bonus, zrizin makdimim, title).
+# zrizin "no_meron": the early +10 is not counted on the nights the avrech went to Meron.
 VARIANTS = [
     (False, False, "בלי בונוס אחוזי נוכחות ובלי זריזין מקדימים"),
     (True, False, "רק בונוס אחוזי נוכחות"),
     (False, True, "רק זריזין מקדימים"),
     (True, True, "בונוס אחוזי נוכחות וזריזין מקדימים"),
+    (True, "no_meron", "בונוס אחוזי נוכחות וזריזין מקדימים בלי לילות מירון"),
+    (False, "no_meron", "רק זריזין מקדימים בלי לילות מירון"),
 ]
 
 

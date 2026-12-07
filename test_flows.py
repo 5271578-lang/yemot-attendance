@@ -2299,12 +2299,18 @@ def test_month_end_comparison_summaries():
         db.set_setting("bonuses_5787_9", "without")
         at(2026, 12, 9, 9, 0)                                        # 29 Kislev: the month closes
         assert report.run_once() is True
-        assert len(got) == 4 and all(x for x in got)
+        assert len(got) == 6 and all(x for x in got)
         subjects = [s for s, _, _ in got]
         assert [s.split(" - ")[-1] for s in subjects] == [v[2] for v in report.VARIANTS]
         totals = [schedule.month_summary(emp("302"), 5787, 9, percent=p, early=e)["stipend"] for p, e, _ in report.VARIANTS]
         assert totals[1] - totals[0] == 300 and totals[2] - totals[0] == 100 and totals[3] - totals[0] == 400
-        assert report.run_once() is None and len(got) == 4           # only once
+        assert totals[4] == totals[3] and totals[5] == totals[2]     # no Meron nights: the same
+        assert report.run_once() is None and len(got) == 6           # only once
+        import corrections
+        corrections.set_meron(emp("302")["id"], g(5787, 9, 3))
+        corrections.set_meron(emp("302")["id"], g(5787, 9, 4))
+        totals = [schedule.month_summary(emp("302"), 5787, 9, percent=p, early=e)["stipend"] for p, e, _ in report.VARIANTS]
+        assert totals[3] - totals[4] == 20 and totals[2] - totals[5] == 20     # the +10 off on the two Meron nights
     finally:
         report.send, report.enabled = old_send, old_enabled
         db.set_setting("bonuses_5787_9", "")

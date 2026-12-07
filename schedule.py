@@ -497,7 +497,8 @@ def driver_nights(emp_id, first, last):
 def month_summary(emp, hy, hm, until=None, bonuses=None, percent=None, early=None):
     """Everything about one employee's stipend in one night month (up to `until`).
     bonuses: count the percent bonuses and the early +10 (None = as set for the month, bonuses_on).
-    percent / early: override each one separately (for the comparison summaries)."""
+    percent / early: override each one separately (for the comparison summaries).
+    early="no_meron": the early +10 counts, but not on the nights the avrech went to Meron."""
     if bonuses is None:
         bonuses = bonuses_on(hy, hm)
     percent_on = bonuses if percent is None else percent
@@ -518,7 +519,8 @@ def month_summary(emp, hy, hm, until=None, bonuses=None, percent=None, early=Non
             "SELECT payer, COALESCE(SUM(amount),0) s FROM gifts WHERE employee_id=? AND heb_year=? AND heb_month=? GROUP BY payer",
             (emp["id"], hy, hm))}
         gifts = sum(by_payer.values())
-    early_off = 0 if early_on else ON_TIME_BONUS * sum(1 for n in nights if n["early"])
+    early_off = ON_TIME_BONUS * sum(1 for n in nights if n["early"] and (
+        not early_on or (early_on == "no_meron" and n["meron"])))
     nightly = round(sum(n["total"] for n in nights) - early_off, 2)
     base = round(sum(n["base"] for n in nights), 2)
     timing = sum(n["bonus"] for n in nights) - early_off
