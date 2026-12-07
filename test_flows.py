@@ -2284,3 +2284,27 @@ def test_campaign_cash_gift_on_the_site():
     assert g[2] == 250 and g[3] == 100 and campaign.gifts_total() == 350
     t = client.get("/admin/campaign", headers=AUTH).get_data(as_text=True)
     assert "תרומה כללית במזומן · לילה 2" in t and "Cash Donor" in t
+
+
+def test_month_end_comparison_summaries():
+    import report
+    seed()
+    g = hebcal.to_gregorian
+    full_nights("302", [g(5787, 9, d) for d in range(2, 12)])        # 10 early nights in Kislev, 100%
+    got = []
+    old_send, old_enabled = report.send, report.enabled
+    report.send = lambda hy, hm, until=None, builder=None, to=None: (got.append(builder() if builder else None) or (True, "sent"))
+    report.enabled = lambda: True
+    try:
+        db.set_setting("bonuses_5787_9", "without")
+        at(2026, 12, 9, 9, 0)                                        # 29 Kislev: the month closes
+        assert report.run_once() is True
+        assert len(got) == 4 and all(x for x in got)
+        subjects = [s for s, _, _ in got]
+        assert [s.split(" - ")[-1] for s in subjects] == [v[2] for v in report.VARIANTS]
+        totals = [schedule.month_summary(emp("302"), 5787, 9, percent=p, early=e)["stipend"] for p, e, _ in report.VARIANTS]
+        assert totals[1] - totals[0] == 300 and totals[2] - totals[0] == 100 and totals[3] - totals[0] == 400
+        assert report.run_once() is None and len(got) == 4           # only once
+    finally:
+        report.send, report.enabled = old_send, old_enabled
+        db.set_setting("bonuses_5787_9", "")

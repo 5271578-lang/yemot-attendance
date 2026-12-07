@@ -494,11 +494,14 @@ def driver_nights(emp_id, first, last):
     return sorted({d for d in (session_date(db.parse(r["created_at"])) for r in rows) if first <= d <= last})
 
 
-def month_summary(emp, hy, hm, until=None, bonuses=None):
+def month_summary(emp, hy, hm, until=None, bonuses=None, percent=None, early=None):
     """Everything about one employee's stipend in one night month (up to `until`).
-    bonuses: count the percent bonuses and the early +10 (None = as set for the month, bonuses_on)."""
+    bonuses: count the percent bonuses and the early +10 (None = as set for the month, bonuses_on).
+    percent / early: override each one separately (for the comparison summaries)."""
     if bonuses is None:
         bonuses = bonuses_on(hy, hm)
+    percent_on = bonuses if percent is None else percent
+    early_on = bonuses if early is None else early
     first, last = night_month_range(hy, hm)
     if until:
         last = min(last, until)
@@ -515,11 +518,11 @@ def month_summary(emp, hy, hm, until=None, bonuses=None):
             "SELECT payer, COALESCE(SUM(amount),0) s FROM gifts WHERE employee_id=? AND heb_year=? AND heb_month=? GROUP BY payer",
             (emp["id"], hy, hm))}
         gifts = sum(by_payer.values())
-    early_off = 0 if bonuses else ON_TIME_BONUS * sum(1 for n in nights if n["early"])
+    early_off = 0 if early_on else ON_TIME_BONUS * sum(1 for n in nights if n["early"])
     nightly = round(sum(n["total"] for n in nights) - early_off, 2)
     base = round(sum(n["base"] for n in nights), 2)
     timing = sum(n["bonus"] for n in nights) - early_off
-    percent_bonus = sum(amount for at, amount in PERCENT_BONUSES if pct * 100 >= at) if bonuses else 0
+    percent_bonus = sum(amount for at, amount in PERCENT_BONUSES if pct * 100 >= at) if percent_on else 0
     whole = sum(1 for n in nights if n["whole"])
     stipend = round(nightly + percent_bonus + extras, 2)          # without Meron
     eligible = whole >= MIN_WHOLE_NIGHTS and stipend >= MIN_STIPEND

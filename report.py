@@ -42,12 +42,24 @@ def enabled():
     return bool(s["to"] and s["user"] and s["password"])
 
 
-def rows_for(hy, hm, until=None):
+# The end-of-month comparison summaries (each one a separate e-mail): (percent bonus, zrizin makdimim, title)
+VARIANTS = [
+    (False, False, "בלי בונוס אחוזי נוכחות ובלי זריזין מקדימים"),
+    (True, False, "רק בונוס אחוזי נוכחות"),
+    (False, True, "רק זריזין מקדימים"),
+    (True, True, "בונוס אחוזי נוכחות וזריזין מקדימים"),
+]
+
+
+def rows_for(hy, hm, until=None, variant=None):
     with db.connect() as c:
         emps = c.execute("SELECT * FROM employees WHERE active=1 ORDER BY name").fetchall()
     out = []
     for e in emps:
-        s = schedule.month_summary(e, hy, hm, until=until)
+        if variant:
+            s = schedule.month_summary(e, hy, hm, until=until, percent=variant[0], early=variant[1])
+        else:
+            s = schedule.month_summary(e, hy, hm, until=until)
         out.append((e, s))
     return out
 
@@ -63,10 +75,10 @@ def totals(rows):
     return {k: round(v, 2) for k, v in out.items()}
 
 
-def build(hy, hm, until=None):
-    """(subject, html, csv_text) for one Hebrew month."""
+def build(hy, hm, until=None, variant=None):
+    """(subject, html, csv_text) for one Hebrew month. variant: one of VARIANTS (else as chosen for the month)."""
     month = f"{hebcal.month_name(hm, hy, 'he')} {hy}"
-    rows = rows_for(hy, hm, until)
+    rows = rows_for(hy, hm, until, variant)
     first, last = schedule.night_month_range(hy, hm)
     upto = f" ({hebcal.format_date(first, 'he')} עד {hebcal.format_date(last, 'he')})"
     if until and until < last:
@@ -102,7 +114,8 @@ def build(hy, hm, until=None):
 
     html = f"""<div dir="rtl" style="font-family:Arial,sans-serif;font-size:14px;color:#222">
 <h2 style="color:#1f3a5f;margin:0 0 8px">סיכום חודש {month}{upto}</h2>
-<p style="margin:0 0 10px;font-weight:bold;color:{'#1f3a5f' if schedule.bonuses_on(hy, hm) else '#b00020'}">{'החישוב כולל בונוס אחוזי נוכחות ותוספת זריזין מקדימים' if schedule.bonuses_on(hy, hm) else 'החישוב ללא בונוס אחוזי נוכחות וללא תוספת זריזין מקדימים'}</p>
+{f'<p style="margin:0 0 10px;font-weight:bold;color:#1f3a5f">סיכום: {variant[2]}</p>' if variant else
+ f"""<p style="margin:0 0 10px;font-weight:bold;color:{'#1f3a5f' if schedule.bonuses_on(hy, hm) else '#b00020'}">{'החישוב כולל בונוס אחוזי נוכחות ותוספת זריזין מקדימים' if schedule.bonuses_on(hy, hm) else 'החישוב ללא בונוס אחוזי נוכחות וללא תוספת זריזין מקדימים'}</p>"""}
 {summary}
 <h3 style="color:#1f3a5f;margin:12px 0 6px">נוכחות לפי אברך</h3>
 <table style="border-collapse:collapse" dir="rtl">
@@ -132,7 +145,8 @@ def build(hy, hm, until=None):
     for label, k in (("סך הכל כולל", "kollel"), ("סך הכל מירון", "meron"), ("סך הכל הכל ביחד", "total"),
                      ("לשלוח לכולל חצות ירושלים", "jerusalem"), ("הוצאות כולל אור הצדיק", "ohr_hatzadik")):
         w.writerow(["", label, t[k]])
-    return f"סיכום כולל חצות - {month}", html, "\ufeff" + buf.getvalue()
+    subject = f"סיכום כולל חצות - {month}" + (f" - {variant[2]}" if variant else "")
+    return subject, html, "\ufeff" + buf.getvalue()
 
 
 def build_day(hy, hm):
@@ -296,7 +310,19 @@ def run_once():
         claimed = c.execute("INSERT OR IGNORE INTO settings(key, value) VALUES (?, 'sending')", (key,)).rowcount
     if not claimed:
         return None
-    ok, info = send(hy, hm, until=today)
+    if schedule.after_bonus_era(hy, hm):          # from Kislev 5787: separate summaries, with and without each bonus
+        ok, info = True, "sent"
+        for i, v in enumerate(VARIANTS):
+            vkey = f"{key}_v{i + 1}"
+            if db.get_setting(vkey):
+                continue
+            vok, vinfo = send(hy, hm, until=today, builder=lambda v=v: build(hy, hm, today, v))
+            if vok:
+                db.set_setting(vkey, db.now().isoformat())
+            else:
+                ok, info = False, vinfo
+    else:
+        ok, info = send(hy, hm, until=today)
     if ok:
         db.set_setting(key, db.now().isoformat())
     else:
