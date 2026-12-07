@@ -1180,7 +1180,8 @@ def clock_in(r):
 def bhz_notice(r):
     last = schedule.bhz_range_of(schedule.session_date(db.now()))[1]
     ly, lm, ld = hebcal.from_gregorian(last)
-    r.say(r.t("bhz_notice", date=f"{ld} {hebcal.month_name(lm, ly, 'en' if r.lang == 'en' else 'he')}"))
+    key = "bhz_notice_chanuka" if schedule.regular_shuttle(schedule.session_date(db.now())) else "bhz_notice"
+    r.say(r.t(key, date=f"{ld} {hebcal.month_name(lm, ly, 'en' if r.lang == 'en' else 'he')}"))
 
 
 def prev_exit_info(rid):

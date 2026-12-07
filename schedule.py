@@ -91,6 +91,15 @@ def bhz_ranges(heb_year):
     ]
 
 
+def regular_shuttle(d):
+    """Chanuka: the kollel starts at 3:30, but the shuttle leaves at the regular time (riders open at 0:45)."""
+    r = bhz_range_of(d)
+    if not r:
+        return False
+    chanuka = hebcal.to_gregorian(hebcal.from_gregorian(r[0])[0], 9, 25)
+    return r[0] == chanuka
+
+
 def bhz_range_of(d):
     y = hebcal.from_gregorian(d)[0]
     for first, last in bhz_ranges(y):
@@ -132,7 +141,7 @@ def is_rider(emp):
 
 def opens_at(emp, d):
     if is_rider(emp):
-        t = OPENS_RIDERS_BHZ if bhz_range_of(d) else OPENS_RIDERS
+        t = OPENS_RIDERS_BHZ if bhz_range_of(d) and not regular_shuttle(d) else OPENS_RIDERS
     else:
         t = OPENS_OTHERS
     return _at(d, t)
@@ -144,17 +153,18 @@ def regular_opens_at(emp, d):
 
 def bhz_notice_due(emp, dt):
     """In bein hazmanim, pressing 1 at the regular-night time plays the bein hazmanim notice.
-    Riders: between 0:45 and 1:45 (and they cannot clock in yet). Others: 1:30 to 2:30 (and they can)."""
+    Riders: between 0:45 and 1:45 (and they cannot clock in yet). Others: 1:30 to 2:30 (and they can).
+    Chanuka (regular shuttle): riders too until 2:30, and they can clock in."""
     d = session_date(dt)
     if not bhz_range_of(d):
         return False
-    until = OPENS_RIDERS_BHZ if is_rider(emp) else BHZ_NOTICE_OTHERS_UNTIL
+    until = OPENS_RIDERS_BHZ if is_rider(emp) and not regular_shuttle(d) else BHZ_NOTICE_OTHERS_UNTIL
     return regular_opens_at(emp, d) <= dt < datetime.combine(d, until, tzinfo=db.TZ)
 
 
 def shuttle_window(dt):
     d = session_date(dt)
-    a, b = SHUTTLE_WINDOW_BHZ if bhz_range_of(d) else SHUTTLE_WINDOW
+    a, b = SHUTTLE_WINDOW_BHZ if bhz_range_of(d) and not regular_shuttle(d) else SHUTTLE_WINDOW
     return _at(d, a), _at(d, b)
 
 

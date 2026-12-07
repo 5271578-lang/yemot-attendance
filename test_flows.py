@@ -267,18 +267,28 @@ def test_early_exit_then_next_night_shows_it():
 
 def test_bein_hazmanim_notice():
     seed()
-    at(2026, 12, 6, 1, 0)                                            # Chanuka 5787, rider at the regular time
+    at(2027, 4, 20, 1, 0)                                            # Pesach 5787, rider at the regular time
     t = menu_call("0503333331").press("1")
-    assert "בין הזמנים" in t and "3 וחצי" in t and "2 טבת" in t and "ייפתח בשעה 1 ו 45 דקות" in t
+    assert "בין הזמנים" in t and "3 וחצי" in t and "22 ניסן" in t and "ייפתח בשעה 1 ו 45 דקות" in t
     assert attendance("300") == []
-    at(2026, 12, 6, 1, 50)                                           # rider at the bein hazmanim time
+    at(2026, 12, 6, 1, 0)                                            # Chanuka: shuttle at the regular time, may clock in
+    t = menu_call("0503333331").press("1")
+    assert "בימי חנוכה" in t and "3 וחצי" in t and "אחת כרגיל" in t and "2 טבת" in t
+    assert "הכניסה שלך להיום נרשמה לשעה 3 ו 25 דקות" in t and "נסיעה למירון" in t
+    with db.connect() as c:
+        c.execute("DELETE FROM attendance WHERE employee_id=?", (emp("300")["id"],))
+    at(2027, 4, 20, 1, 50)                                           # rider at the bein hazmanim time
     t = menu_call("0503333331").press("1")
     assert "בין הזמנים" not in t and "הכניסה שלך להיום נרשמה" in t
-    at(2026, 12, 6, 1, 35)                                           # non-rider at the regular time
+    at(2027, 4, 20, 1, 35)                                           # non-rider at the regular time
     t = menu_call("0503333334").press("1")
     assert "בין הזמנים" in t and "הכניסה שלך להיום נרשמה" in t
+    at(2026, 12, 6, 1, 35)                                           # Chanuka, non-rider
+    t = menu_call("0503333334").press("1")
+    assert "בימי חנוכה" in t and "הכניסה שלך להיום נרשמה" in t
     at(2026, 12, 7, 2, 40)                                           # non-rider later: no notice
-    assert "בין הזמנים" not in menu_call("0503333334").press("1")
+    t = menu_call("0503333334").press("1")
+    assert "בין הזמנים" not in t and "חנוכה" not in t
     at(2026, 11, 17, 1, 0)                                           # regular night: no notice
     assert "בין הזמנים" not in menu_call("0503333331").press("1")
 
@@ -988,8 +998,10 @@ def test_driver_shuttle_also_clocks_in():
         at(2026, 11, 18, h, m)
         t = menu_call("0504444444").press("3")
         assert "רק בין השעה 0 ו 45 דקות לשעה 1 ו 25 דקות" in t and "לעדכון כניסה" in t
-    at(2026, 12, 6, 1, 30)                                           # Chanuka: 1:45-2:25
+    at(2027, 4, 20, 1, 30)                                           # bein hazmanim (Pesach): 1:45-2:25
     assert "רק בין השעה 1 ו 45 דקות לשעה 2 ו 25 דקות" in menu_call("0504444444").press("3")
+    at(2026, 12, 6, 1, 30)                                           # Chanuka: the regular 0:45-1:25
+    assert "רק בין השעה 0 ו 45 דקות לשעה 1 ו 25 דקות" in menu_call("0504444444").press("3")
     assert SENT == []
 
 
@@ -1125,8 +1137,11 @@ def test_clock_in_opening_times():
     assert "ייפתח בשעה 1 ו 30 דקות" in menu_call("0503333334").press("1")
     at(2026, 11, 17, 7, 31)                                          # after the session: next opening tomorrow
     assert "ייפתח בשעה 1 ו 30 דקות" in menu_call("0503333334").press("1")
-    at(2026, 12, 6, 1, 40)                                           # Chanuka: riders open at 1:45
+    at(2027, 4, 20, 1, 40)                                           # bein hazmanim (Pesach): riders open at 1:45
     assert "ייפתח בשעה 1 ו 45 דקות" in menu_call("0503333331").press("1")
+    at(2026, 12, 6, 0, 50)                                           # Chanuka: riders open at the regular 0:45
+    assert "ייפתח" not in menu_call("0503333331").press("1")
+    at(2026, 12, 6, 1, 40)
     t = menu_call("0503333334").press("1")                           # others: regular 1:30
     assert "הכניסה שלך להיום נרשמה" in t
 
@@ -1151,10 +1166,16 @@ def test_meron_rider_recorded_at_2_25():
     at(2026, 11, 17, 2, 40)                                          # after 2:25: the real time
     t = menu_call("0503333332").press("1")
     assert "לשעה 2 ו 40 דקות" in t
-    at(2026, 12, 6, 2, 0)                                            # bein hazmanim: window 1:45-2:25, recorded 3:25
+    at(2027, 4, 20, 2, 0)                                            # bein hazmanim (Pesach): window 1:45-2:25, recorded 3:25
     c = menu_call("0503333331")
     assert "היציאה האחרונה שלך" in c.press("1")                               # the earlier night is asked about first
     t = c.press("1")
+    assert "לשעה 3 ו 25 דקות" in t and "נסיעה למירון" in t
+    at(2026, 12, 6, 1, 0)                                            # Chanuka: regular shuttle 0:45-1:25, recorded 3:25
+    c = menu_call("0503333331")
+    t = c.press("1")
+    if "היציאה האחרונה שלך" in t:
+        t = c.press("1")
     assert "לשעה 3 ו 25 דקות" in t and "נסיעה למירון" in t
     at(2026, 11, 17, 1, 35)                                          # not a rider: real time
     assert "לשעה 1 ו 35 דקות" in menu_call("0503333334").press("1")

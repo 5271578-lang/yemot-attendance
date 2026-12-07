@@ -189,6 +189,7 @@ HE = {
     "entry_saved": "תודה רבה, הכניסה שלך להיום נרשמה לשעה {time}. בהצלחה",
     "already_in": "כבר נרשמה עבורך כניסה הלילה בשעה {time}",
     "bhz_notice": "בימי בין הזמנים מתחילים כולל בשעה 3 וחצי, וההסעה יוצאת בשעה שתיים. בין הזמנים הנוכחי ממשיך עד {date}",
+    "bhz_notice_chanuka": "בימי חנוכה מתחילים כולל בשעה 3 וחצי, וההסעה יוצאת בשעה אחת כרגיל. ימי חנוכה ממשיכים עד {date}",
 
     # 2: early exit
     "early_exit_saved": "היציאה החריגה נרשמה בשעה {time}",
@@ -458,6 +459,8 @@ EN = {
     "already_in": "You already clocked in tonight at {time}",
     "bhz_notice": "During bein hazmanim the kollel starts at three thirty, and the shuttle leaves at two. "
                   "The current bein hazmanim continues until {date}",
+    "bhz_notice_chanuka": "During Chanuka the kollel starts at three thirty, and the shuttle leaves at one as usual. "
+                          "Chanuka continues until {date}",
     "early_exit_saved": "Your early exit was recorded at {time}",
     "not_in": "No clock in was found tonight. To correct attendance, press 5 in the main menu",
     "shuttle_confirm": "To confirm that the shuttle of {group} is leaving, press 1. To hear who is waiting for you, press 2. To cancel, press 0",
@@ -659,6 +662,8 @@ YI = {
     "already_in": "איר האט שוין געמעלדן אריינקומען היינט ביינאכט אום {time}",
     "bhz_notice": "אין בין הזמנים הייבט זיך אן דער כולל אום האלב פיר, און דער שאטל פארט ארויס אום צוויי. "
                   "דער יעצטיגער בין הזמנים געדויערט ביז {date}",
+    "bhz_notice_chanuka": "אין די טעג פון חנוכה הייבט זיך אן דער כולל אום האלב פיר, און דער שאטל פארט ארויס אום איינס ווי געווענליך. "
+                          "חנוכה געדויערט ביז {date}",
     "early_exit_saved": "די פריערדיגע ארויסגיין איז פארשריבן אום {time}",
     "not_in": "מען האט נישט געטראפן קיין אריינקומען היינט ביינאכט. צו פאררעכטן דריקט 5 אין הויפט מעניו",
     "shuttle_confirm": "צו באשטעטיגן אז דער שאטל פון {group} פארט ארויס דריקט 1. צו הערן ווער ווארט אויף אייך דריקט 2. צו בטל מאכן דריקט 0",
