@@ -2314,3 +2314,16 @@ def test_month_end_comparison_summaries():
     finally:
         report.send, report.enabled = old_send, old_enabled
         db.set_setting("bonuses_5787_9", "")
+
+
+def test_agent_campaign_cash():
+    import agent
+    seed()
+    campaign = camp_setup()
+    at(2026, 12, 7, 16, 30)
+    ok, msg = agent.do({"action": "campaign_cash", "amount": 72, "donor": "Donor", "night": 3})
+    assert ok, msg
+    assert campaign.gifts_by_page()[3] == 72
+    ok, msg = agent.do({"action": "campaign_cash", "amount": 72, "donor": "Donor", "night": 3})
+    assert not ok and "already" in msg
+    assert not agent.do({"action": "campaign_cash", "amount": 72, "donor": "Donor", "night": 9})[0]

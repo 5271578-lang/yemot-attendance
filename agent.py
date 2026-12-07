@@ -66,6 +66,8 @@ def do(a):
       full_month  {employee_id, meron: bool}
       undo_fill   {employee_id}
       tefila_add  {employee_id, day}
+      campaign_cash {amount, donor, night: the candle (1-8), note}   a general cash donation to the Chanuka campaign
+                    (the same as typing it on the admin page). The same donor, amount and night twice is refused.
     """
     from datetime import date as _date
     import corrections
@@ -73,6 +75,8 @@ def do(a):
     import schedule
     import tefila
     kind = a.get("action")
+    if kind == "campaign_cash":
+        return _campaign_cash(a)
     e = _emp(a.get("employee_id", 0)) if a.get("employee_id") is not None else None
     if e is None:
         return False, "no such employee_id"
@@ -112,6 +116,22 @@ def do(a):
         new = tefila.add_manual(eid, _date.fromisoformat(a["day"]), eid)
         return True, "entry added" if new else "entry was already there"
     return False, f"unknown action {kind}"
+
+
+def _campaign_cash(a):
+    import campaign
+    amount = float(a["amount"])
+    night = int(a["night"]) if a.get("night") not in (None, "") else None
+    donor = (a.get("donor") or "").strip()
+    if not 0 < amount <= campaign.GIFT_MAX or (night is not None and not 1 <= night <= 8):
+        return False, "bad amount or night"
+    with db.connect() as c:
+        dup = c.execute("SELECT id FROM camp_dedications WHERE sku=0 AND code='cash' AND status='paid' AND paid=? "
+                        "AND donor=? AND night IS ?", (amount, donor, night)).fetchone()
+    if dup:
+        return False, f"already recorded (#{dup['id']})"
+    did = campaign.add_cash_gift(amount, donor, "", night=night, note=a.get("note") or "נרשם מבקשה בקו")
+    return True, f"cash donation #{did} recorded"
 
 
 def _hm(v):
