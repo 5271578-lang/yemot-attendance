@@ -68,6 +68,8 @@ def do(a):
       tefila_add  {employee_id, day}
       campaign_cash {amount, donor, night: the candle (1-8), note}   a general cash donation to the Chanuka campaign
                     (the same as typing it on the admin page). The same donor, amount and night twice is refused.
+      campaign_dedicate {sku, donor, note, paid (default: the price to pay now), title_has (refuse unless the
+                    book's title contains it)}   a manual book dedication, the same as the admin page
     """
     from datetime import date as _date
     import corrections
@@ -77,6 +79,8 @@ def do(a):
     kind = a.get("action")
     if kind == "campaign_cash":
         return _campaign_cash(a)
+    if kind == "campaign_dedicate":
+        return _campaign_dedicate(a)
     e = _emp(a.get("employee_id", 0)) if a.get("employee_id") is not None else None
     if e is None:
         return False, "no such employee_id"
@@ -132,6 +136,21 @@ def _campaign_cash(a):
         return False, f"already recorded (#{dup['id']})"
     did = campaign.add_cash_gift(amount, donor, "", night=night, note=a.get("note") or "נרשם מבקשה בקו")
     return True, f"cash donation #{did} recorded"
+
+
+def _campaign_dedicate(a):
+    import campaign
+    sku = int(a["sku"])
+    b = campaign.book(sku)
+    if not b:
+        return False, f"no book {sku} in the catalog"
+    if a.get("title_has") and a["title_has"] not in (b["title"] or ""):
+        return False, f"book {sku} is '{b['title']}', not '{a['title_has']}'"
+    if campaign.taken(sku):
+        return False, f"book {sku} ('{b['title']}') is already dedicated"
+    paid = float(a.get("paid") or campaign.pay_now(b))
+    did = campaign.add_manual(sku, (a.get("donor") or "").strip(), "", paid, (a.get("note") or "").strip())
+    return True, f"dedication #{did}: book {sku} '{b['title']}', paid {paid:g}"
 
 
 def _hm(v):

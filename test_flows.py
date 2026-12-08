@@ -2327,3 +2327,17 @@ def test_agent_campaign_cash():
     ok, msg = agent.do({"action": "campaign_cash", "amount": 72, "donor": "Donor", "night": 3})
     assert not ok and "already" in msg
     assert not agent.do({"action": "campaign_cash", "amount": 72, "donor": "Donor", "night": 9})[0]
+
+
+def test_agent_campaign_dedicate():
+    import agent
+    seed()
+    campaign = camp_setup()
+    at(2026, 12, 8, 12, 0)
+    assert not agent.do({"action": "campaign_dedicate", "sku": 1109, "title_has": "Other"})[0]
+    ok, msg = agent.do({"action": "campaign_dedicate", "sku": 1109, "donor": "Donor", "note": "Note", "title_has": "Book 1-9"})
+    assert ok and "paid 75" in msg, msg
+    assert campaign.taken(1109)
+    ok, msg = agent.do({"action": "campaign_dedicate", "sku": 1109, "donor": "Donor"})
+    assert not ok and "already" in msg
+    assert not agent.do({"action": "campaign_dedicate", "sku": 9999})[0]
