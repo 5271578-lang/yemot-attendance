@@ -3066,6 +3066,8 @@ def camp_status(page=None):
     if page is None:
         done, total = sum(x["done"] for x in rows), sum(x["books"] for x in rows)
         out.append(f"עד עכשיו נתרמו {done} ספרים מתוך {total}")
+        got, value = sum(x["got_value"] for x in rows), sum(x["page_value"] for x in rows)
+        out.append(f"ובסך הכל נאספו {campaign.money(got)} שקלים מתוך {campaign.money(value)}")
         full = [str(x["page"]) for x in rows if x["filled"]]
         if full and len(full) == len(rows):
             out.append("כל הימים התמלאו")

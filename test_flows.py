@@ -2012,10 +2012,11 @@ def test_campaign_line_for_everyone_and_kollel_hours():
     t = c.start()
     assert "לאברכי הכולל, לכניסה למערכת" in t
     assert "נתרמו 0 ספרים מתוך 30" in c.press("2")
+    assert "ובסך הכל נאספו 0 שקלים מתוך" in c.last
     assert "מצב היום הנוכחי,.t-נר שני של חנוכה,.t-נתרמו 0 מתוך 10 ספרים" in c.last and "נאספו 0 שקלים מתוך 1000" in c.last
     assert "למצב של יום אחר" in c.last
     t = c.press("1")
-    assert "נר ראשון של חנוכה,.t-נתרמו 0" in t and "עד עכשיו" not in t and "למצב של יום אחר" in t
+    assert "נר ראשון של חנוכה,.t-נתרמו 0" in t and "עד עכשיו" not in t and "בסך הכל" not in t and "למצב של יום אחר" in t
     assert "להסבר על המבצע" in c.press("0")
     t = c.press("4")
     assert "היום הנוכחי הקישו 0" in t and "מ 1 עד 3" in t
