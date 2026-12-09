@@ -2341,3 +2341,44 @@ def test_agent_campaign_dedicate():
     ok, msg = agent.do({"action": "campaign_dedicate", "sku": 1109, "donor": "Donor"})
     assert not ok and "already" in msg
     assert not agent.do({"action": "campaign_dedicate", "sku": 9999})[0]
+
+
+def test_campaign_cash_on_the_line_for_staff_only():
+    seed()
+    campaign = camp_setup()
+    db.set_setting("campaign_cash_staff", "300")
+    at(2026, 12, 6, 14, 0)
+    c = Call("0503333332")                                        # not on the list: no 9
+    t = c.start()
+    assert "במזומן" not in t
+    assert "לרישום תרומה" not in c.press("9")
+    c = Call("0503333331")                                        # on the list: told once, then 9 in the menu
+    t = c.start()
+    assert "חדש בקו" in t and "לרישום תרומה שהתקבלה במזומן הקישו 9" in t
+    assert "לתרומה כללית הקישו 1" in c.press("9")
+    assert "הסכום שהתקבל במזומן" in c.press("1")
+    assert "מ 1 עד 8" in c.press("180")
+    assert "180 שקלים,.t-לנר חמישי של חנוכה" in c.press("5") or "לנר חמישי של חנוכה" in c.last
+    assert ",record," in c.press("1")
+    assert "התרומה נרשמה" in c.press("/8/cash1.wav")
+    d = campaign.dedications()[0]
+    assert d["sku"] == 0 and d["paid"] == 180 and d["night"] == 5 and d["recording"] == "/8/cash1"
+    assert d["status"] == "paid" and "מזומן" in d["note"] and "Worker A1" in d["note"]
+    assert campaign.gifts_total() == 180
+    c.press("9"); c.press("2")
+    assert "Book 1 3" in c.press("1103") or "Book 1-3" in c.last
+    assert "הסכום שהתקבל" in c.last
+    assert "לאישור הקישו 1" in c.press("75")
+    c.press("1")
+    assert "התרומה נרשמה" in c.press("/8/cash2.wav")
+    assert campaign.taken(1103)
+    d = [x for x in campaign.dedications() if x["sku"] == 1103][0]
+    assert d["paid"] == 75 and d["status"] == "paid" and d["recording"] == "/8/cash2"
+    c.press("9"); c.press("2")
+    assert "כבר נתרם" in c.press("1103")
+    c = Call("0503333331")                                        # the second call: no announcement
+    t = c.start()
+    assert "חדש בקו" not in t and "הקישו 9" in t
+    c.press("9"); c.press("1"); c.press("50"); c.press("0")
+    assert "התרומה לא נרשמה" in c.press("2")
+    assert campaign.gifts_total() == 180

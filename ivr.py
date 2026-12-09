@@ -145,6 +145,8 @@ class Reply:
 NO_GLOBAL_BACK = {"camp_choice", "camp_page_pick", "camp_cat_pick", "camp_page_menu", "camp_status_pick",
                   "camp_sku", "camp_confirm", "camp_after", "camp_gift_amount", "camp_gift_confirm", "camp_paid",
                   "camp_recorded", "camp_msg_recorded", "agent_q",
+                  "camp_cash_kind", "camp_cash_amount", "camp_cash_night", "camp_cash_sku", "camp_cash_confirm",
+                  "camp_cash_recorded",
                   "main_choice", "login_phone", "login_pin", "prev_exit_answer", "fix_time", "uman_answer",
                   "waiting_choice", "recorded"}
 
@@ -2792,6 +2794,7 @@ def notify(msg_id, by_tzintuk=False):
 # Hebrew only. Reached before sign-in: everyone, at any hour, except avrechim in kollel hours.
 
 CAMP_KEY = "7"          # in the kollel menu while the campaign runs (a trip open for registration keeps 7)
+CAMP_CASH_STAFF = "002,019,003"   # employee numbers who may record cash donations (setting campaign_cash_staff)
 
 CAMP = {
     "main_line": "לקמפיין אוצר הספרים הקישו 7",
@@ -2830,6 +2833,19 @@ CAMP = {
     "cat_all": "לכל ספרי היום הקישו 0",
     "cat_head": "קטגוריית {cat}",
     "page_book": "ספר {sku}, {title}, {price} שקלים, {state}",
+    "cash_new": "חדש בקו, אפשר לרשום כאן תרומות שהתקבלו במזומן, תרומה כללית או תרומת ספר לפי מספר בקטלוג. "
+                "לרישום הקישו 9 בתפריט הקמפיין",
+    "cash_menu": "לרישום תרומה שהתקבלה במזומן הקישו 9",
+    "cash_kind": "רישום תרומה במזומן. לתרומה כללית הקישו 1. לתרומת ספר לפי מספר בקטלוג הקישו 2",
+    "cash_book": "{title}, מספרי {day}. לפי ההנחה של עכשיו {pay} שקלים",
+    "cash_amount": "הקישו את הסכום שהתקבל במזומן בשקלים, ובסיום סולמית",
+    "cash_night": "לאיזה נר לרשום את התרומה. הקישו את מספר הנר, מ 1 עד 8. לנר של היום הקישו 0",
+    "cash_tonight": "הנר של היום",
+    "cash_confirm_gift": "תרומה כללית במזומן של {amount} שקלים, ל{night}. לאישור הקישו 1. לביטול הקישו 2",
+    "cash_confirm_book": "תרומת {title} במזומן, {amount} שקלים. לאישור הקישו 1. לביטול הקישו 2",
+    "cash_record": "אחרי הצליל, אמרו את שם התורם ואת נוסח ההקדשה אם יש, ובסיום הקישו סולמית",
+    "cash_saved": "התרומה נרשמה. תודה",
+    "cash_not_saved": "התרומה לא נרשמה",
     "page_menu": "לשמיעה חוזרת הקישו 1. לקטגוריה אחרת הקישו 2. ליום אחר הקישו 3. לתרומת ספר הקישו 4. לתפריט הקמפיין הקישו 0",
 }
 
@@ -2850,8 +2866,27 @@ def _pc(x):
 
 def camp_menu(r):
     known = r.s["data"].get("camp_emp")
-    txt = CAMP["menu"] + ". " + (CAMP["menu_emp"] if known else CAMP["menu_other"])
-    r.ask("camp_choice", txt, allowed=["1", "2", "3", "4", "5", "6", "*"], timeout=10)
+    keys = ["1", "2", "3", "4", "5", "6", "*"]
+    txt = CAMP["menu"]
+    if camp_cash_staff(known):
+        told = f"campaign_cash_told_{known}"
+        if not db.get_setting(told):                    # the first call after the option opened: say it once
+            db.set_setting(told, db.now().isoformat())
+            r.say(CAMP["cash_new"])
+        txt += ". " + CAMP["cash_menu"]
+        keys.append("9")
+    txt += ". " + (CAMP["menu_emp"] if known else CAMP["menu_other"])
+    r.ask("camp_choice", txt, allowed=keys, timeout=10)
+
+
+def camp_cash_staff(emp_id):
+    """Only the people in the setting (employee numbers) may record cash donations on the line (campaign menu, 9)."""
+    if not emp_id:
+        return False
+    nums = {x.strip() for x in (db.get_setting("campaign_cash_staff") or CAMP_CASH_STAFF).split(",") if x.strip()}
+    with db.connect() as c:
+        e = c.execute("SELECT emp_number FROM employees WHERE id=? AND active=1", (emp_id,)).fetchone()
+    return bool(e) and e["emp_number"] in nums
 
 
 @step
@@ -2879,6 +2914,95 @@ def camp_choice(r, answer):
     elif answer == "6":
         name = f"campmsg{db.now().strftime('%Y%m%d%H%M%S')}"
         return r.record("camp_msg_recorded", CAMP["msg_record"], name)
+    elif answer == "9" and camp_cash_staff(r.s["data"].get("camp_emp")):
+        return r.ask("camp_cash_kind", CAMP["cash_kind"], allowed=["1", "2"], timeout=10)
+    camp_menu(r)
+
+
+# ---- cash donations recorded on the line by the campaign staff (campaign menu, 9) ----
+
+@step
+def camp_cash_kind(r, answer):
+    if answer == "1":
+        return r.ask("camp_cash_amount", CAMP["cash_amount"], digits=None, timeout=15, sku=None)
+    if answer == "2":
+        if not campaign.books():
+            r.say(CAMP["no_catalog"])
+            return camp_menu(r)
+        return r.ask("camp_cash_sku", CAMP["ask_sku"], digits=4, min_digits=4, timeout=10)
+    camp_menu(r)
+
+
+@step
+def camp_cash_sku(r, answer):
+    a = (answer or "").replace("Digits-", "")
+    if "*" in a or a == "0":
+        return camp_menu(r)
+    b = campaign.book(int(a)) if a.isdigit() else None
+    if not b or campaign.taken(b["sku"]):
+        r.say(CAMP["no_book"] if not b else CAMP["taken"])
+        return r.ask("camp_cash_sku", CAMP["ask_sku"], digits=4, min_digits=4, timeout=10)
+    r.say(CAMP["cash_book"].format(title=b["title"], day=day_name(b["page"]), pay=campaign.pay_now(b)))
+    r.ask("camp_cash_amount", CAMP["cash_amount"], digits=None, timeout=15, sku=b["sku"])
+
+
+@step
+def camp_cash_amount(r, answer, sku):
+    a = (answer or "").replace("Digits-", "").strip("#")
+    if "*" in a or a in ("", "0"):
+        return camp_menu(r)
+    if not a.isdigit() or not 1 <= int(a) <= campaign.GIFT_MAX:
+        r.say(r.t("invalid"))
+        return r.ask("camp_cash_amount", CAMP["cash_amount"], digits=None, timeout=15, sku=sku)
+    if sku is None:
+        return r.ask("camp_cash_night", CAMP["cash_night"], digits=1, timeout=10, amount=int(a))
+    b = campaign.book(sku)
+    r.ask("camp_cash_confirm", CAMP["cash_confirm_book"].format(amount=int(a), title=b["title"]),
+          allowed=["1", "2"], amount=int(a), sku=sku, night=None)
+
+
+@step
+def camp_cash_night(r, answer, amount):
+    a = (answer or "").replace("Digits-", "")
+    if a == "0":
+        night = None
+    elif a.isdigit() and 1 <= int(a) <= 8:
+        night = int(a)
+    else:
+        r.say(r.t("invalid"))
+        return r.ask("camp_cash_night", CAMP["cash_night"], digits=1, timeout=10, amount=amount)
+    which = day_name(night) if night else CAMP["cash_tonight"]
+    r.ask("camp_cash_confirm", CAMP["cash_confirm_gift"].format(amount=amount, night=which),
+          allowed=["1", "2"], amount=amount, sku=None, night=night)
+
+
+@step
+def camp_cash_confirm(r, answer, amount, sku, night):
+    if answer != "1":
+        r.say(CAMP["cash_not_saved"])
+        return camp_menu(r)
+    name = f"campcash{db.now().strftime('%Y%m%d%H%M%S')}"
+    r.record("camp_cash_recorded", CAMP["cash_record"], name, amount=amount, sku=sku, night=night)
+
+
+@step
+def camp_cash_recorded(r, answer, amount, sku, night):
+    rec = recording_path(answer) if answer and answer not in ("None", "0") else None
+    eid = r.s["data"].get("camp_emp")
+    with db.connect() as c:
+        who = c.execute("SELECT name FROM employees WHERE id=?", (eid,)).fetchone()
+    note = f"מזומן, נרשם בקו על ידי {who['name'] if who else ''}".strip()
+    caller = r.s["data"].get("caller") or ""
+    if sku is None:
+        did = campaign.add_cash_gift(amount, "", caller, night=night, note=note)
+    else:
+        if campaign.taken(sku):
+            r.say(CAMP["taken"])
+            return camp_menu(r)
+        did = campaign.add_manual(sku, "", caller, amount, note)
+    with db.connect() as c:
+        c.execute("UPDATE camp_dedications SET employee_id=?, recording=? WHERE id=?", (eid, rec, did))
+    r.say(CAMP["cash_saved"])
     camp_menu(r)
 
 
