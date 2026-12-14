@@ -2383,3 +2383,40 @@ def test_campaign_cash_on_the_line_for_staff_only():
     c.press("9"); c.press("1"); c.press("50"); c.press("0")
     assert "התרומה לא נרשמה" in c.press("2")
     assert campaign.gifts_total() == 180
+
+
+def test_agent_campaign_end():
+    import agent
+    seed()
+    campaign = camp_setup()
+    at(2026, 12, 14, 15, 30)
+    assert not campaign.active()
+    ok, msg = agent.do({"action": "campaign_end", "until": "2026-12-21T12:00"})
+    assert ok and "2026-12-21T12:00" in msg, msg
+    assert campaign.active()
+    assert not agent.do({"action": "campaign_end", "until": "2020-01-01T00:00"})[0]
+    assert not agent.do({"action": "campaign_end"})[0]
+
+
+def test_agent_tefila_draw(monkeypatch):
+    import agent
+    import report
+    import tefila
+    seed()
+    with db.connect() as c:
+        ids = [r["id"] for r in c.execute("SELECT id FROM employees WHERE in_night=1 AND active=1").fetchall()][:2]
+    at(2026, 12, 13, 10, 0)
+    for eid in ids:
+        tefila.add_manual(eid, tefila.CAMPAIGN["first"], eid)
+    sent = []
+    monkeypatch.setattr(report, "enabled", lambda: True)
+    def fake_send(hy, hm, until=None, builder=None, to=None):
+        sent.append(builder())
+        return True, "sent"
+    monkeypatch.setattr(report, "send", fake_send)
+    ok, msg = agent.do({"action": "tefila_draw", "email": True})
+    assert ok and "e-mail sent" in msg and "כרטיס טיסה לאומן" in msg, msg
+    assert sent and "תוצאות ההגרלה" in sent[0][0] and "כרטיס טיסה לאומן" in sent[0][1]
+    ok, msg = agent.do({"action": "tefila_draw"})
+    assert not ok and "already" in msg
+    assert len(tefila.draws()) == 1

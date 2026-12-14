@@ -70,6 +70,10 @@ def do(a):
                     (the same as typing it on the admin page). The same donor, amount and night twice is refused.
       campaign_dedicate {sku, donor, note, paid (default: the price to pay now), title_has (refuse unless the
                     book's title contains it)}   a manual book dedication, the same as the admin page
+      campaign_end {until: "YYYY-MM-DDTHH:MM"}   move the end of the Chanuka campaign (the same as the admin page);
+                    the answer tells the old end
+      tefila_draw {again: bool, email: bool}   the Tefila B'Koach raffle, the same as the admin page button. Refused
+                    when a draw is already on record, unless again; email sends the results to REPORT_EMAIL
     """
     from datetime import date as _date
     import corrections
@@ -81,6 +85,10 @@ def do(a):
         return _campaign_cash(a)
     if kind == "campaign_dedicate":
         return _campaign_dedicate(a)
+    if kind == "campaign_end":
+        return _campaign_end(a)
+    if kind == "tefila_draw":
+        return _tefila_draw(a)
     e = _emp(a.get("employee_id", 0)) if a.get("employee_id") is not None else None
     if e is None:
         return False, "no such employee_id"
@@ -151,6 +159,51 @@ def _campaign_dedicate(a):
     paid = float(a.get("paid") or campaign.pay_now(b))
     did = campaign.add_manual(sku, (a.get("donor") or "").strip(), "", paid, (a.get("note") or "").strip())
     return True, f"dedication #{did}: book {sku} '{b['title']}', paid {paid:g}"
+
+
+def _campaign_end(a):
+    import campaign
+    from datetime import datetime as _dt
+    try:
+        new = _dt.fromisoformat(str(a["until"])).strftime("%Y-%m-%dT%H:%M")
+    except (KeyError, ValueError):
+        return False, "until is needed, YYYY-MM-DDTHH:MM"
+    if new <= campaign.setting("campaign_start"):
+        return False, "the end is before the start"
+    old = campaign.setting("campaign_end")
+    db.set_setting("campaign_end", new)
+    return True, f"campaign end moved from {old} to {new}"
+
+
+def draw_email(d):
+    """(subject, html, csv) of a raffle result, for report.send."""
+    import html as _html
+    import tefila
+    when = db.parse(d["created_at"]).strftime("%d/%m/%Y %H:%M")
+    rows = "".join(f"<li>{_html.escape(x['prize'])}: <b>{_html.escape(x['name'])}</b></li>" for x in d["winners"])
+    totals = "".join(f"<tr><td>{_html.escape(r['name'])}</td><td>{r['entries']}</td></tr>" for r in tefila.totals())
+    body = (f"<div dir='rtl'><h2>תוצאות ההגרלה - מבצע תפלה בכח</h2><p>ההגרלה נערכה ב־{when}, "
+            f"מתוך {d['tickets']} כניסות (כל בוקר = כניסה אחת, כל אברך זוכה פעם אחת לכל היותר).</p><ol>{rows}</ol>"
+            f"<h3>הכניסות של כל אברך</h3><table border='1' cellpadding='4'><tr><th>שם</th><th>כניסות</th></tr>{totals}</table></div>")
+    return "תוצאות ההגרלה - מבצע תפלה בכח", body, None
+
+
+def _tefila_draw(a):
+    import report
+    import tefila
+    before = tefila.draws()
+    if before and not a.get("again"):
+        d = before[0]
+        res = "; ".join(f"{x['prize']}: {x['name']}" for x in d["winners"])
+        return False, f"a draw is already on record ({d['created_at']}): {res}"
+    tefila.draw()
+    d = tefila.draws()[0]
+    res = "; ".join(f"{x['prize']}: {x['name']}" for x in d["winners"])
+    msg = f"drawn from {d['tickets']} entries: {res}"
+    if a.get("email"):
+        ok, why = report.send(None, None, builder=lambda: draw_email(d))
+        msg += "; e-mail " + ("sent" if ok else "failed: " + why)
+    return True, msg
 
 
 def _hm(v):
