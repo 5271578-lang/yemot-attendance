@@ -224,6 +224,7 @@ MIGRATIONS = {
     "messages": [("channel", "TEXT NOT NULL DEFAULT 'kollel'"), ("urgent", "INTEGER NOT NULL DEFAULT 0"), ("call_result", "TEXT")],
     "message_recipients": [("announced_at", "TEXT")],
     "tefila_entries": [("added_by", "INTEGER")],
+    "tefila_draws": [("repeat", "INTEGER NOT NULL DEFAULT 0")],
     "attendance": [("exit_confirmed", "INTEGER NOT NULL DEFAULT 0"), ("early_exit", "INTEGER NOT NULL DEFAULT 0"),
                    ("meron", "INTEGER NOT NULL DEFAULT 0"), ("actual_in", "TEXT"),
                    ("program", "TEXT NOT NULL DEFAULT 'night'")],

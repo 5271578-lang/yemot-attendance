@@ -28,7 +28,12 @@ DEFAULTS = {
     "campaign_step": "5",
     "campaign_target": "75",
     "campaign_night1": "2026-12-04",               # the first night of Chanuka (page 1); a day changes at 17:00
+    "campaign_extra_name": "עשרה בטבת, הילולת רבי נתן",   # the added day (EXTRA_PAGE); the part after the comma is the subtitle
+    "campaign_extra_date": "2026-12-19",           # its eve: general donations from 17:00 that day count for it
 }
+EXTRA_PAGE = 9                                     # item codes 1901, 1902...; the day exists once it has books
+TEXT_SETTINGS = ("campaign_title", "campaign_extra_name")
+DATE_SETTINGS = ("campaign_start", "campaign_end", "campaign_night1", "campaign_extra_date")
 HOLD_MINUTES = 15                                  # a book being paid for is kept for this caller meanwhile
 
 MOSAD = os.environ.get("NEDARIM_MOSAD", "")        # Nedarim Plus institution number
@@ -44,6 +49,10 @@ CREATE TABLE IF NOT EXISTS camp_books (
     pos INTEGER NOT NULL,
     title TEXT NOT NULL,
     price REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS camp_photos (
+    sku INTEGER PRIMARY KEY,
+    jpeg BLOB NOT NULL
 );
 CREATE TABLE IF NOT EXISTS camp_messages (
     id INTEGER PRIMARY KEY,
@@ -195,7 +204,7 @@ def pages():
 
 def replace_catalog(rows):
     """rows: (page, pos, title, price[, extra]) - extra: category, publisher, note, volumes, counted.
-    Books already dedicated keep their dedications (by SKU)."""
+    Books already dedicated keep their dedications (by SKU). The added day stays, unless the rows bring it too."""
     out = []
     for r in rows:
         p, n, t, pr = r[:4]
@@ -203,13 +212,81 @@ def replace_catalog(rows):
         out.append((sku_of(p, n), int(p), int(n), t.strip(), float(pr), x.get("category"), x.get("publisher"),
                     x.get("note"), x.get("volumes"), 0 if x.get("counted") is False else 1))
     with db.connect() as c:
-        c.execute("DELETE FROM camp_books")
+        c.execute("DELETE FROM camp_books WHERE page<>? OR ?", (EXTRA_PAGE, any(int(r[0]) == EXTRA_PAGE for r in rows)))
         c.executemany("INSERT OR REPLACE INTO camp_books(sku, page, pos, title, price, category, publisher, note, "
                       "volumes, counted) VALUES (?,?,?,?,?,?,?,?,?,?)", out)
 
 
-def read_catalog_file(path):
+def page_title(page):
+    return setting("campaign_extra_name") if page == EXTRA_PAGE else f"יום {page}"
+
+
+def add_to_day(rows, page=EXTRA_PAGE):
+    """Add books to the added day; each one gets the next free item code by itself. rows: (title, price, extra).
+    A book whose title and publisher are already there is skipped. Adding never changes the codes already given.
+    Returns [(sku, title)]."""
+    out = []
+    with db.connect() as c:
+        have = {(b["title"], b["publisher"] or "") for b in c.execute("SELECT * FROM camp_books WHERE page=?", (page,))}
+        lo, hi = sku_of(page, 0), sku_of(page, 99)
+        last = max(c.execute("SELECT MAX(sku) FROM camp_books WHERE sku BETWEEN ? AND ?", (lo, hi)).fetchone()[0] or lo,
+                   c.execute("SELECT MAX(sku) FROM camp_dedications WHERE sku BETWEEN ? AND ?", (lo, hi)).fetchone()[0] or lo)
+        for title, price, x in rows:
+            title = title.strip()
+            if (title, x.get("publisher") or "") in have or last >= hi:
+                continue
+            last += 1
+            have.add((title, x.get("publisher") or ""))
+            c.execute("INSERT INTO camp_books(sku, page, pos, title, price, category, publisher, note, volumes, counted) "
+                      "VALUES (?,?,?,?,?,?,?,?,?,?)", (last, page, last - lo, title, float(price), x.get("category"),
+                                                       x.get("publisher"), x.get("note"), x.get("volumes"),
+                                                       0 if x.get("counted") is False else 1))
+            out.append((last, title))
+    return out
+
+
+def remove_from_day(sku, page=EXTRA_PAGE):
+    """Take a book off the added day, only while nobody donated it."""
+    if taken(sku) or sku in dedicated_skus():
+        return False
+    with db.connect() as c:
+        n = c.execute("DELETE FROM camp_books WHERE sku=? AND page=?", (sku, page)).rowcount
+        if n:
+            c.execute("DELETE FROM camp_photos WHERE sku=?", (sku,))
+    return bool(n)
+
+
+def set_photo(sku, stream):
+    """A picture of the book for the printed page, kept small. False when the file is not a picture."""
+    import io
+    from PIL import Image, ImageOps
+    try:
+        im = ImageOps.exif_transpose(Image.open(stream)).convert("RGBA")
+    except Exception:
+        return False
+    im.thumbnail((900, 900))
+    flat = Image.new("RGB", im.size, "white")
+    flat.paste(im, mask=im.getchannel("A"))
+    buf = io.BytesIO()
+    flat.save(buf, "JPEG", quality=85)
+    with db.connect() as c:
+        c.execute("INSERT OR REPLACE INTO camp_photos(sku, jpeg) VALUES (?,?)", (sku, buf.getvalue()))
+    return True
+
+
+def photo_skus():
+    with db.connect() as c:
+        return {r[0] for r in c.execute("SELECT sku FROM camp_photos")}
+
+
+def photos(skus):
+    with db.connect() as c:
+        return {r["sku"]: r["jpeg"] for r in c.execute("SELECT * FROM camp_photos") if r["sku"] in set(skus)}
+
+
+def read_catalog_file(path, auto_number=False):
     """The 'קטלוג' sheet (or the first sheet) of an .xlsx, or a .csv: columns עמוד, מס' בעמוד, שם הספר, מחיר מלא.
+    auto_number (the added day): the columns עמוד and מס' are not needed, the rows are numbered 1, 2, 3...
     Returns (rows, warnings)."""
     import csv
     if path.lower().endswith((".xlsx", ".xlsm")):
@@ -223,7 +300,8 @@ def read_catalog_file(path):
     head = None
     for i, r in enumerate(table):
         names = [str(x or "").strip() for x in r]
-        if any(n == "עמוד" for n in names) and any("שם" in n for n in names):
+        if (any(n == "עמוד" for n in names) or (auto_number and any("מחיר" in n for n in names))) \
+                and any("שם" in n for n in names):
             head = i
             break
     if head is None:
@@ -248,7 +326,8 @@ def read_catalog_file(path):
                  "volumes": str(get(cvol) or "").strip(),
                  "counted": not (str(get(ccount) or "").strip() == "לא" or "לא כלול באחוזים" in note)}
         try:
-            p, n, pr = int(float(get(cp))), int(float(get(cn))), float(str(price).replace(",", "").replace("₪", ""))
+            p, n = (EXTRA_PAGE, len(rows) + 1) if auto_number else (int(float(get(cp))), int(float(get(cn))))
+            pr = float(str(price).replace(",", "").replace("₪", ""))
         except (TypeError, ValueError):
             warns.append(f"שורה {line}: חסר עמוד, מספר או מחיר ({title})")
             continue
@@ -360,6 +439,10 @@ def page_of_time(t, pages_list=None):
     if not ps:
         return None
     n1 = datetime.fromisoformat(setting("campaign_night1")).replace(hour=17, tzinfo=db.TZ)
+    if EXTRA_PAGE in ps and len(ps) > 1:            # the added day: from its own eve, not right after the eighth candle
+        if t >= datetime.fromisoformat(setting("campaign_extra_date")).replace(hour=17, tzinfo=db.TZ):
+            return EXTRA_PAGE
+        ps = [p for p in ps if p != EXTRA_PAGE]
     k = math.floor((t - n1).total_seconds() / 86400) + 1
     return min(max(k, ps[0]), ps[-1])
 

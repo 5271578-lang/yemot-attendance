@@ -144,7 +144,7 @@ class Reply:
 
 NO_GLOBAL_BACK = {"camp_choice", "camp_page_pick", "camp_cat_pick", "camp_page_menu", "camp_status_pick",
                   "camp_sku", "camp_confirm", "camp_after", "camp_gift_amount", "camp_gift_confirm", "camp_paid",
-                  "camp_recorded", "camp_msg_recorded", "agent_q",
+                  "camp_recorded", "camp_msg_recorded", "agent_q", "agent_q_sure",
                   "camp_cash_kind", "camp_cash_amount", "camp_cash_night", "camp_cash_sku", "camp_cash_confirm",
                   "camp_cash_recorded",
                   "main_choice", "login_phone", "login_pin", "prev_exit_answer", "fix_time", "uman_answer",
@@ -361,6 +361,31 @@ def start(r):
     r.s["data"]["call_start"] = db.now().isoformat()
     caller = db.normalize_phone(value("ApiPhone") or "")
     emps = find_by_phone(caller) if caller else []
+    if len(emps) == 1 and is_manager(emps[0]) and agent.pending_for(emps[0]["id"]) \
+            and not schedule.removed_by_rule(emps[0], schedule.session_date(db.now())):
+        # a question of the helper: the very first thing, before the welcome, the messages and the campaign menu
+        r.s["employee_id"] = emps[0]["id"]
+        r.s["data"]["own_phone"] = True
+        r.s["data"]["questions_first"] = True
+        r.s["data"]["lang"] = emps[0]["language"] if emps[0]["language"] in LANGUAGES else "he"
+        return next_question(r)
+    route_caller(r, caller, emps)
+
+
+def next_question(r):
+    """The next waiting question; when there is none left, on with the call as usual."""
+    skip = r.s["data"].get("agent_skip", [])
+    qs = [q for q in agent.pending_for(r.s["employee_id"]) if q["id"] not in skip]
+    if qs:
+        return agent_question(r, qs[0])
+    if r.s["data"].pop("questions_first", None):
+        r.s["employee_id"] = None
+        caller = db.normalize_phone(value("ApiPhone") or "")
+        return route_caller(r, caller, find_by_phone(caller) if caller else [])
+    main_menu(r)
+
+
+def route_caller(r, caller, emps):
     if len(emps) == 1 and not schedule.removed_by_rule(emps[0], schedule.session_date(db.now())) and \
             (urgent_waiting(emps[0]["id"]) or unheard(emps[0]["id"])):
         # a message is waiting: offered first thing, without the welcome (he may be about to press 1 for clock-in)
@@ -2856,7 +2881,14 @@ NER_DAY = [f"נר {x}" for x in NER]
 
 def day_name(page):
     """Page n of the catalog = the n-th day of Chanuka: 'נר שלישי של חנוכה'."""
-    return f"נר {NER[page - 1]} של חנוכה" if 1 <= page <= 8 else f"יום {page}"
+    return f"נר {NER[page - 1]} של חנוכה" if 1 <= page <= 8 else campaign.page_title(page)
+
+
+def extra_day_hint():
+    """'for the Tenth of Teves press 9', once the added day has books."""
+    if campaign.EXTRA_PAGE not in campaign.pages():
+        return ""
+    return f". {campaign.page_title(campaign.EXTRA_PAGE)}, הוא יום מספר {campaign.EXTRA_PAGE}"
 
 
 def _pc(x):
@@ -2955,7 +2987,7 @@ def camp_cash_amount(r, answer, sku):
         r.say(r.t("invalid"))
         return r.ask("camp_cash_amount", CAMP["cash_amount"], digits=None, timeout=15, sku=sku)
     if sku is None:
-        return r.ask("camp_cash_night", CAMP["cash_night"], digits=1, timeout=10, amount=int(a))
+        return r.ask("camp_cash_night", CAMP["cash_night"] + extra_day_hint(), digits=1, timeout=10, amount=int(a))
     b = campaign.book(sku)
     r.ask("camp_cash_confirm", CAMP["cash_confirm_book"].format(amount=int(a), title=b["title"]),
           allowed=["1", "2"], amount=int(a), sku=sku, night=None)
@@ -2966,11 +2998,11 @@ def camp_cash_night(r, answer, amount):
     a = (answer or "").replace("Digits-", "")
     if a == "0":
         night = None
-    elif a.isdigit() and 1 <= int(a) <= 8:
+    elif a.isdigit() and (1 <= int(a) <= 8 or int(a) in campaign.pages()):
         night = int(a)
     else:
         r.say(r.t("invalid"))
-        return r.ask("camp_cash_night", CAMP["cash_night"], digits=1, timeout=10, amount=amount)
+        return r.ask("camp_cash_night", CAMP["cash_night"] + extra_day_hint(), digits=1, timeout=10, amount=amount)
     which = day_name(night) if night else CAMP["cash_tonight"]
     r.ask("camp_cash_confirm", CAMP["cash_confirm_gift"].format(amount=amount, night=which),
           allowed=["1", "2"], amount=amount, sku=None, night=night)
@@ -3072,7 +3104,7 @@ def camp_status(page=None):
         if full and len(full) == len(rows):
             out.append("כל הימים התמלאו")
         elif full:
-            out.append(("היום שכבר התמלא: " if len(full) == 1 else "ימים שכבר התמלאו: ") + ", ".join(NER_DAY[int(x) - 1] if 0 < int(x) <= 8 else x for x in full))
+            out.append(("היום שכבר התמלא: " if len(full) == 1 else "ימים שכבר התמלאו: ") + ", ".join(NER_DAY[int(x) - 1] if 0 < int(x) <= 8 else day_name(int(x)) for x in full))
         page = campaign.page_of_time(db.now(), [x["page"] for x in rows])
         out.append("מצב היום הנוכחי")
     f = next((x for x in rows if x["page"] == page), None)
@@ -3093,7 +3125,7 @@ def camp_status(page=None):
 
 def camp_status_more(r):
     n = campaign.pages()
-    r.ask("camp_status_pick", CAMP["status_more"].format(n=n[-1] if n else 1), digits=1, timeout=7)
+    r.ask("camp_status_pick", CAMP["status_more"].format(n=n[-1] if n else 1) + extra_day_hint(), digits=1, timeout=7)
 
 
 @step
@@ -3193,7 +3225,7 @@ def camp_catalog(r):
         return camp_menu(r)
     if len(ps) == 1:
         return camp_categories(r, ps[0])
-    r.ask("camp_page_pick", CAMP["ask_page"].format(n=ps[-1]), digits=1 if ps[-1] < 10 else None, timeout=10)
+    r.ask("camp_page_pick", CAMP["ask_page"].format(n=ps[-1]) + extra_day_hint(), digits=1 if ps[-1] < 10 else None, timeout=10)
 
 
 @step
@@ -3275,7 +3307,7 @@ def agent_question(r, q):
     opts = json.loads(q["options"])
     txt = (f"יש לך שאלה על הבקשה שהשארת בקו, מספר {q['request_id']}. {q['text']}. "
            + ". ".join(f"{v}, הקישו {k}" for k, v in opts.items())
-           + ". לשמיעה חוזרת הקישו 9. לדילוג הקישו 0")
+           + ". לשמיעה חוזרת הקישו 9. לדילוג, והשאלה תישאל שוב בשיחה הבאה, הקישו 0")
     r.ask("agent_q", txt, allowed=list(opts) + ["9", "0"], timeout=10, qid=q["id"])
 
 
@@ -3285,8 +3317,26 @@ def agent_q(r, answer, qid):
         q = next((x for x in agent.pending_for(r.s["employee_id"]) if x["id"] == qid), None)
         if q:
             return agent_question(r, q)
-    elif answer and answer != "0" and agent.answer(qid, answer):
+    elif answer and answer != "0":
+        # a key pressed out of habit (1 = clock-in) must not count as an answer: it is saved only after a confirmation
+        q = next((x for x in agent.pending_for(r.s["employee_id"]) if x["id"] == qid), None)
+        chosen = json.loads(q["options"]).get(answer) if q else None
+        if chosen:
+            return r.ask("agent_q_sure", f"שימו לב, זו תשובה לשאלה על הבקשה שלכם, ולא עדכון כניסה. בחרתם, {chosen}. "
+                         "לאישור התשובה הקישו 5. לשמיעת השאלה שוב הקישו 9. לדילוג הקישו 0",
+                         allowed=["5", "9", "0"], timeout=10, qid=qid, key=answer)
+    r.s["data"]["agent_skip"] = r.s["data"].get("agent_skip", []) + [qid]
+    next_question(r)
+
+
+@step
+def agent_q_sure(r, answer, qid, key):
+    if answer == "5" and agent.answer(qid, key):
         r.say("התשובה נשמרה, תודה")
+    elif answer == "9":
+        q = next((x for x in agent.pending_for(r.s["employee_id"]) if x["id"] == qid), None)
+        if q:
+            return agent_question(r, q)
     else:
         r.s["data"]["agent_skip"] = r.s["data"].get("agent_skip", []) + [qid]
-    main_menu(r)
+    next_question(r)

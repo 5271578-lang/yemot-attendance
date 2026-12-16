@@ -2267,7 +2267,8 @@ def test_agent_api_and_phone_question():
     c = Call("0502222222")
     t = c.start()
     assert "יש לך שאלה על הבקשה שהשארת בקו, מספר" in t and "מקש 7, הקישו 1" in t
-    assert "התשובה נשמרה" in c.press("2")
+    assert "לאישור התשובה הקישו 5" in c.press("2")
+    assert "התשובה נשמרה" in c.press("5")
     txt = client.get("/open-requests" + k).get_data(as_text=True)
     assert "ענה 2 = מקש 8" in txt
     assert client.post("/agent/request" + k, json={"id": rid, "status": "done", "note": "בוצע"}).get_json()["ok"]
@@ -2420,3 +2421,112 @@ def test_agent_tefila_draw(monkeypatch):
     ok, msg = agent.do({"action": "tefila_draw"})
     assert not ok and "already" in msg
     assert len(tefila.draws()) == 1
+
+
+def test_agent_question_first_thing_and_confirmed():
+    import agent
+    seed()
+    mgr = emp("200")
+    at(2026, 11, 4, 2, 0)
+    qid = agent.ask(None, "איזה צבע", {"1": "כחול", "2": "אדום"}, mgr["id"])
+    c = Call("0502222222")
+    t = c.start()
+    assert "איזה צבע" in t and "שלום" not in t                     # before the welcome
+    assert "לאישור התשובה הקישו 5" in c.press("1")                # a habit 1 is not an answer yet
+    assert agent.pending_for(mgr["id"])
+    assert "איזה צבע" in c.press("9")
+    c.press("2")
+    t = c.press("5")
+    assert "התשובה נשמרה" in t and "לעדכון כניסה הקישו 1" in t
+    assert not agent.pending_for(mgr["id"])
+    assert "אדום" in agent.questions_text()
+    agent.ask(None, "שאלה שניה", {"1": "כן", "2": "לא"}, mgr["id"])
+    c = Call("0502222222")
+    c.start()
+    assert "לעדכון כניסה הקישו 1" in c.press("0")                 # skipped: the usual menu, asked again next call
+    assert "שאלה שניה" in Call("0502222222").start()
+    assert "שאלה שניה" not in Call("0503333331").start()          # nobody else
+    assert qid
+
+
+def test_agent_question_before_the_campaign_menu():
+    import agent
+    seed()
+    camp_setup()
+    at(2026, 12, 7, 12, 0)
+    agent.ask(None, "איזה צבע", {"1": "כחול", "2": "אדום"}, emp("200")["id"])
+    c = Call("0502222222")
+    t = c.start()
+    assert "איזה צבע" in t and "קמפיין" not in t
+    c.press("1")
+    t = c.press("5")
+    assert "התשובה נשמרה" in t and "לתפריט הכולל הקישו כוכבית" in t
+    assert "לעדכון כניסה הקישו 1" in c.press("*")
+
+
+def test_tefila_draw_repeat():
+    import agent
+    import tefila
+    seed()
+    at(2026, 12, 13, 10, 0)
+    eid = emp("300")["id"]
+    for i in range(3):
+        tefila.add_manual(eid, tefila.CAMPAIGN["first"] + timedelta(days=i), eid)
+    assert len(tefila.draw()) == 1                                 # once at most
+    ok, msg = agent.do({"action": "tefila_draw", "again": True, "repeat": True})
+    d = tefila.draws()[0]
+    assert ok and len(d["winners"]) == 3 and d["tickets"] == 3 and d["repeat"] == 1     # a ticket wins once
+    assert "כמה פעמים" in agent.draw_email(d)[1]
+
+
+def test_campaign_added_day(monkeypatch):
+    import io
+    import catalog_pdf
+    import report
+    from PIL import Image
+    seed()
+    campaign = camp_setup(pages=8)
+    db.set_setting("campaign_end", "2026-12-21T12:00")
+    try:
+        at(2026, 12, 16, 12, 0)
+        assert campaign.page_of_time(db.now()) == 8
+        before = campaign.summary()
+        sent = []
+        monkeypatch.setattr(report, "send", lambda *a, **k: (sent.append(k), (True, "sent"))[1])
+        h = AUTH
+        page = client.get("/admin/campaign", headers=h).data.decode()
+        assert "עשרה בטבת" in page and "דף A3 (PDF)" not in page
+        data = "שם הספר,מחיר מלא,קטגוריה,הוצאה,כרכים\nליקוטי הלכות,400,חסידות,משך הנחל,8\nספר שני,100,חסידות,,1\nבלי מחיר,,,,\n"
+        r = client.post("/admin/campaign", headers=h, data={"extra": "upload", "file": (io.BytesIO(data.encode()), "a.csv")},
+                        content_type="multipart/form-data", follow_redirects=True)
+        assert "קודים 1901 עד 1902" in r.data.decode()
+        assert sent and sent[0]["to"] == ["5271578@gmail.com"] and sent[0]["files"][0][2].startswith(b"%PDF")
+        pic = io.BytesIO()
+        Image.new("RGB", (40, 60), "navy").save(pic, "PNG")
+        pic.seek(0)
+        r = client.post("/admin/campaign", headers=h, data={"extra": "add", "title": "ספר שלישי", "price": "200",
+                                                          "photo": (pic, "a.png")},
+                        content_type="multipart/form-data", follow_redirects=True)
+        assert "קוד פריט 1903" in r.data.decode() and 1903 in campaign.photo_skus()
+        assert client.get("/admin/campaign-day.pdf", headers=h).data.startswith(b"%PDF")
+        assert campaign.summary()[:8] == before                    # the eight days did not move
+        assert campaign.page_of_time(db.now()) == 8                # still not the added day
+        at(2026, 12, 19, 18, 30)
+        assert campaign.page_of_time(db.now()) == 9
+        c = Call("0599999998")
+        c.start()
+        assert "עשרה בטבת" in c.press("2")
+        c = Call("0599999998")
+        c.start()
+        c.press("3")
+        assert "ליקוטי הלכות" in c.press("1901") and "עשרה בטבת" in c.last
+        campaign.add_manual(1901, "x", "", 300)
+        assert not campaign.remove_from_day(1901) and campaign.remove_from_day(1902)
+        campaign.replace_catalog([(1, 1, "Book", 100)])            # a new main catalog keeps the added day
+        assert campaign.book(1901) and campaign.book(1903)
+        assert catalog_pdf.build(5) is None
+    finally:
+        with db.connect() as c:
+            c.execute("DELETE FROM camp_books")
+            c.execute("DELETE FROM camp_photos")
+            c.execute("DELETE FROM camp_dedications")

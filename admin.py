@@ -1146,7 +1146,7 @@ def import_page():
 def tefila_page():
     winners = None
     if request.method == "POST" and request.form.get("action") == "draw":
-        winners = tefila.draw()
+        winners = tefila.draw(repeat=request.form.get("repeat") == "1")
     elif request.method == "POST" and request.form.get("action") == "add":
         day = request.form.get("day") or db.now().date().isoformat()
         added = 0
@@ -1177,7 +1177,8 @@ def tefila_page():
 {% else %}<tr><td colspan="5" class="muted">אין כניסות עדיין.</td></tr>{% endfor %}</table></div>
 <form method="post" onsubmit="return confirm('להגריל עכשיו את הזוכים? כל הגרלה נשמרת.')" style="margin-top:10px">
 <button name="action" value="draw" style="background:#2e7d32">הגרלת הזוכים</button>
-<span class="muted"> {{ camp.prizes|length }} פרסים, לפי מספר הכניסות, כל אברך זוכה פעם אחת לכל היותר.</span></form></div>
+<span class="muted"> {{ camp.prizes|length }} פרסים, לפי מספר הכניסות.</span><br>
+<label><input type="checkbox" name="repeat" value="1"> אותו אברך יכול לזכות כמה פעמים</label> <span class="muted">(בלי הסימון: כל אברך זוכה פעם אחת לכל היותר)</span></form></div>
 <div class="box"><b>הוספת אברכים ידנית</b> <span class="muted">(למי שלא הספיק להירשם)</span>
 <form method="post"><input type="hidden" name="action" value="add">
 יום <input type="date" name="day" value="{{ day }}"> <select name="employee_id" multiple size="6" style="min-width:260px">
@@ -1190,7 +1191,7 @@ def tefila_page():
 <input type="hidden" name="action" value="remove"><input type="hidden" name="employee_id" value="{{ x.employee_id }}">
 <input type="hidden" name="day" value="{{ x.day }}"><button>הסרה</button></form></td></tr>
 {% else %}<tr><td colspan="3" class="muted">אף אחד.</td></tr>{% endfor %}</table></div>
-{% if draws %}<div class="box"><b>הגרלות קודמות</b>{% for d in draws %}<p><span class="num">{{ fmt(d.created_at) }}</span> · {{ d.tickets }} כניסות:
+{% if draws %}<div class="box"><b>הגרלות קודמות</b>{% for d in draws %}<p><span class="num">{{ fmt(d.created_at) }}</span> · {{ d.tickets }} כניסות{{ ' (אותו אברך יכול לזכות כמה פעמים)' if d.repeat }}:
 {% for x in d.winners %}<span>{{ x.prize }}: <b>{{ x.name }}</b></span>{{ ' · ' if not loop.last }}{% endfor %}</p>{% endfor %}</div>{% endif %}"""
     with db.connect() as c:
         avrechim = c.execute("SELECT id, name, emp_number FROM employees WHERE active=1 AND in_night=1 ORDER BY name").fetchall()
@@ -1406,12 +1407,14 @@ def campaign_page():
             for k in campaign.DEFAULTS:
                 v = (f.get(k) or "").strip()
                 if v:
-                    if k in ("campaign_start", "campaign_end", "campaign_night1"):
+                    if k in campaign.DATE_SETTINGS:
                         datetime.fromisoformat(v)
-                    elif k != "campaign_title":
+                    elif k not in campaign.TEXT_SETTINGS:
                         float(v)
                     db.set_setting(k, v)
             return redirect(url_for("admin.campaign_page", msg="ההגדרות נשמרו"))
+        if f.get("extra"):
+            return redirect(url_for("admin.campaign_page", msg=_campaign_extra(f), _anchor="extra"))
         up = request.files.get("file")
         if up and up.filename:
             import tempfile
@@ -1494,6 +1497,26 @@ def campaign_page():
 המק"ט מחושב לבד: (עמוד + 10) × 100 + מס' בעמוד.<br><input type="file" name="file" accept=".xlsx,.csv"> <button>העלאה (מחליף את הקטלוג)</button>
 · <a href="{{ url_for('admin.campaign_xlsx') }}">הורדת הכל לאקסל</a></form>
 <span class="muted">הקדשות שכבר נרשמו נשארות לפי המק"ט גם כשמעלים קטלוג מעודכן.</span></div>
+<div class="box" id="extra"><b>יום נוסף בקמפיין: {{ s.campaign_extra_name }}</b>
+<span class="muted">· היום נפתח בקו ברגע שיש בו ספר אחד. קוד הפריט ({{ extra_page + 10 }}01, {{ extra_page + 10 }}02...) נקבע לבד.
+תרומות כלליות נספרות ליום הזה מהערב שלפניו, {{ s.campaign_extra_date }} בשעה 17:00.</span>
+<form method="post"><input type="hidden" name="settings" value="1">שם היום <input name="campaign_extra_name" value="{{ s.campaign_extra_name }}" size="32">
+הערב שלפניו <input type="date" name="campaign_extra_date" value="{{ s.campaign_extra_date }}"> <button>שמירה</button>
+<span class="muted">(מה שאחרי הפסיק הוא כותרת משנה בדף)</span></form>
+<form method="post" enctype="multipart/form-data" style="margin-top:8px"><input type="hidden" name="extra" value="upload"><b>העלאת קטלוג של היום</b>:
+אקסל או CSV עם העמודות שם הספר, מחיר מלא, ואפשר גם קטגוריה, הוצאה, מחבר, כרכים. בלי עמוד ובלי מספר. הספרים נוספים למה שכבר יש, ודף A3 נשלח למייל.<br>
+<input type="file" name="file" accept=".xlsx,.csv" required> <button>העלאה</button></form>
+<form method="post" enctype="multipart/form-data" style="margin-top:8px"><input type="hidden" name="extra" value="add"><b>הוספת פריט</b>:
+שם הספר <input name="title" required> מחיר מלא <input name="price" size="6" class="num" required> קטגוריה <input name="category" size="12">
+הוצאה <input name="publisher" size="12"> מחבר <input name="note" size="14"> כרכים <input name="volumes" size="4">
+תמונה <input type="file" name="photo" accept="image/*"> <button>הוספה</button></form>
+{% if extra_books %}<div class="wrap"><table><tr><th>קוד פריט</th><th>ספר</th><th>מחיר מלא</th><th>קטגוריה</th><th>תמונה</th><th></th></tr>
+{% for b in extra_books %}<tr><td class="num"><b>{{ b.sku }}</b></td><td>{{ b.title }}</td><td>{{ b.price|round|int }}</td><td>{{ b.category or '' }}</td>
+<td><form method="post" enctype="multipart/form-data" style="display:inline"><input type="hidden" name="extra" value="photo"><input type="hidden" name="sku" value="{{ b.sku }}">
+{{ 'יש' if b.sku in extra_photos else 'אין' }} <input type="file" name="photo" accept="image/*" required> <button>שמירה</button></form></td>
+<td><form method="post" style="display:inline" onsubmit="return confirm('להסיר את הספר מהיום הזה?')"><input type="hidden" name="extra" value="remove"><input type="hidden" name="sku" value="{{ b.sku }}"><button>הסרה</button></form></td></tr>{% endfor %}</table></div>
+<form method="post" style="display:inline"><button name="extra" value="mail">שליחת דף A3 למייל</button></form>
+· <a href="{{ url_for('admin.campaign_day_pdf') }}">הורדת דף A3 (PDF)</a>{% endif %}</div>
 <h2>עמודים</h2><div class="wrap"><table><tr><th>עמוד</th><th>ספרים</th><th>הוקדשו</th><th>יעד ספרים</th><th>שווי שנאסף / יעד</th><th>מזה תרומות</th><th>התמלא</th><th>הנחה כרגע</th><th>הנחה מקסימלית</th><th>שווי שהוקדש</th><th>חיוב סופי</th><th>מצ'ינג</th></tr>
 {% for r in rows %}<tr><td>{{ r.page }}</td><td>{{ r.books }}{% if r.all_books != r.books %} <span class="muted">(+{{ r.all_books - r.books }} לא נספר)</span>{% endif %}</td><td>{{ r.done }}</td><td>{{ r.need }}</td>
 <td>{{ r.got_value|round|int }} / {{ r.need_value|round|int }}</td><td>{{ r.gifts|round|int }}</td><td>{{ 'כן' if r.filled else '' }}</td>
@@ -1531,10 +1554,71 @@ def campaign_page():
 מק"ט <input name="sku" size="5" class="num" required> שם התורם <input name="donor"> טלפון <input name="phone" size="11" class="num">
 שולם <input name="paid" size="6" placeholder="אוטומטי"> ₪ הערה <input name="note"> <button>רישום</button></form></div>"""
     return page(body, rows=rows, ded=ded, refunds=refunds, t=totals, st=CAMP_STATUS, fmt=fmt,
+                extra_page=campaign.EXTRA_PAGE, extra_books=[b for b in campaign.books() if b["page"] == campaign.EXTRA_PAGE],
+                extra_photos=campaign.photo_skus(),
                 s={k: campaign.setting(k) for k in campaign.DEFAULTS}, active=campaign.active(), ready=campaign.ready(),
                 debug=json.loads((db.get_setting("camp_debug") or "[]").replace(campaign.API_VALID or "\0", "***"))[::-1], err=db.get_setting("ivr_last_error"),
                 msgs=campaign.messages(), gifts=campaign.gifts_total(), tonight=campaign.page_of_time(db.now()) or 1, approval=campaign.approval, preview=campaign.preview(), testing=campaign.test_running(), test_price=db.get_setting("campaign_test_price"), test_until=fmt(db.get_setting("campaign_test_until") or "") if campaign.test_running() else "",
                 msg=request.args.get("msg"))
+
+
+def _campaign_extra(f):
+    """The added day of the campaign (campaign.EXTRA_PAGE): catalog upload, one item, picture, remove, A3 page."""
+    import catalog_pdf
+    act = f["extra"]
+    if act == "mail":
+        ok, why = catalog_pdf.send()
+        return "דף ה-A3 נשלח למייל" if ok else f"הדף לא נשלח: {why}"
+    if act == "upload":
+        import tempfile
+        up = request.files.get("file")
+        if not up or not up.filename:
+            return "לא נבחר קובץ"
+        ext = ".xlsx" if up.filename.lower().endswith((".xlsx", ".xlsm")) else ".csv"
+        path = os.path.join(tempfile.mkdtemp(), "day" + ext)
+        up.save(path)
+        rows, warns = campaign.read_catalog_file(path, auto_number=True)
+        added = campaign.add_to_day([(r[2], r[3], r[4]) for r in rows])
+        msg = f"נוספו {len(added)} ספרים" + (f", קודים {added[0][0]} עד {added[-1][0]}" if added else "")
+        if len(added) < len(rows):
+            msg += f" · {len(rows) - len(added)} לא נוספו (כבר קיימים, או שאין עוד מקום ביום)"
+        if added:
+            ok, why = catalog_pdf.send()
+            msg += " · דף A3 נשלח למייל" if ok else f" · דף A3 לא נשלח: {why}"
+        return " · ".join([msg] + warns[:15])
+    if act == "add":
+        try:
+            price = float((f.get("price") or "").replace(",", ""))
+        except ValueError:
+            price = 0
+        title = (f.get("title") or "").strip()
+        if not title or not 0 < price < 1e6:
+            return "חסר שם ספר או מחיר תקין"
+        added = campaign.add_to_day([(title, price, {k: (f.get(k) or "").strip() for k in ("category", "publisher", "note", "volumes")})])
+        if not added:
+            return "הספר כבר קיים ביום הזה"
+        msg = f"נוסף {title}, קוד פריט {added[0][0]}"
+        pic = request.files.get("photo")
+        if pic and pic.filename and not campaign.set_photo(added[0][0], pic.stream):
+            msg += " · התמונה לא נקלטה"
+        return msg
+    sku = int(f.get("sku") or 0)
+    if act == "photo":
+        pic = request.files.get("photo")
+        ok = campaign.book(sku) and pic and campaign.set_photo(sku, pic.stream)
+        return f"התמונה של {sku} נשמרה" if ok else "התמונה לא נקלטה"
+    if act == "remove":
+        return f"ספר {sku} הוסר" if campaign.remove_from_day(sku) else f"ספר {sku} לא הוסר (כבר נתרם)"
+    return ""
+
+
+@bp.route("/campaign-day.pdf")
+def campaign_day_pdf():
+    import catalog_pdf
+    data = catalog_pdf.build()
+    if not data:
+        return redirect(url_for("admin.campaign_page", msg="אין עדיין ספרים ביום הנוסף"))
+    return Response(data, mimetype="application/pdf", headers={"Content-Disposition": "attachment; filename=catalog-day-A3.pdf"})
 
 
 @bp.route("/campaign.xlsx")

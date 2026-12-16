@@ -66,13 +66,13 @@ def do(a):
       full_month  {employee_id, meron: bool}
       undo_fill   {employee_id}
       tefila_add  {employee_id, day}
-      campaign_cash {amount, donor, night: the candle (1-8), note}   a general cash donation to the Chanuka campaign
+      campaign_cash {amount, donor, night: the candle (1-8, 9 = the added day), note}   a general cash donation to the Chanuka campaign
                     (the same as typing it on the admin page). The same donor, amount and night twice is refused.
       campaign_dedicate {sku, donor, note, paid (default: the price to pay now), title_has (refuse unless the
                     book's title contains it)}   a manual book dedication, the same as the admin page
       campaign_end {until: "YYYY-MM-DDTHH:MM"}   move the end of the Chanuka campaign (the same as the admin page);
                     the answer tells the old end
-      tefila_draw {again: bool, email: bool}   the Tefila B'Koach raffle, the same as the admin page button. Refused
+      tefila_draw {again: bool, email: bool, repeat: bool (the same avrech can win several prizes)}   the Tefila B'Koach raffle, the same as the admin page button. Refused
                     when a draw is already on record, unless again; email sends the results to REPORT_EMAIL
     """
     from datetime import date as _date
@@ -135,7 +135,7 @@ def _campaign_cash(a):
     amount = float(a["amount"])
     night = int(a["night"]) if a.get("night") not in (None, "") else None
     donor = (a.get("donor") or "").strip()
-    if not 0 < amount <= campaign.GIFT_MAX or (night is not None and not 1 <= night <= 8):
+    if not 0 < amount <= campaign.GIFT_MAX or (night is not None and not (1 <= night <= 8 or night in campaign.pages())):
         return False, "bad amount or night"
     with db.connect() as c:
         dup = c.execute("SELECT id FROM camp_dedications WHERE sku=0 AND code='cash' AND status='paid' AND paid=? "
@@ -183,7 +183,7 @@ def draw_email(d):
     rows = "".join(f"<li>{_html.escape(x['prize'])}: <b>{_html.escape(x['name'])}</b></li>" for x in d["winners"])
     totals = "".join(f"<tr><td>{_html.escape(r['name'])}</td><td>{r['entries']}</td></tr>" for r in tefila.totals())
     body = (f"<div dir='rtl'><h2>תוצאות ההגרלה - מבצע תפלה בכח</h2><p>ההגרלה נערכה ב־{when}, "
-            f"מתוך {d['tickets']} כניסות (כל בוקר = כניסה אחת, כל אברך זוכה פעם אחת לכל היותר).</p><ol>{rows}</ol>"
+            f"מתוך {d['tickets']} כניסות (כל בוקר = כניסה אחת, {'אותו אברך יכול לזכות כמה פעמים' if d['repeat'] else 'כל אברך זוכה פעם אחת לכל היותר'}).</p><ol>{rows}</ol>"
             f"<h3>הכניסות של כל אברך</h3><table border='1' cellpadding='4'><tr><th>שם</th><th>כניסות</th></tr>{totals}</table></div>")
     return "תוצאות ההגרלה - מבצע תפלה בכח", body, None
 
@@ -196,7 +196,7 @@ def _tefila_draw(a):
         d = before[0]
         res = "; ".join(f"{x['prize']}: {x['name']}" for x in d["winners"])
         return False, f"a draw is already on record ({d['created_at']}): {res}"
-    tefila.draw()
+    tefila.draw(repeat=bool(a.get("repeat")))
     d = tefila.draws()[0]
     res = "; ".join(f"{x['prize']}: {x['name']}" for x in d["winners"])
     msg = f"drawn from {d['tickets']} entries: {res}"

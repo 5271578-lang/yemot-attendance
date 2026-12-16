@@ -196,3 +196,8 @@ gunicorn -w 2 -b 0.0.0.0:8000 app:app
 - כל חודש נכנסים 3200 ש"ח. ב־15 נקבע כמה להעביר לכל אחד: משכורת (נפתלי 1200, נתן 1600) + ההוצאות שדיווח − ההכנסות החריגות שדיווח (מה־15 בחודש הקודם עד ה־14). זה מופיע גם במייל של ה־15.
 - מה־16 בשעה 14:00, כל יום עד שהכל הועבר: שיחת תזכורת, וכשהגזבר מתקשר עד חצות הוא מגיע ישר לאישור (1 הכל הועבר, 2 הקשת סכום חלקי, 3 עדיין לא). אחרי 2 או 3 – לא מנותב שוב באותו יום.
 - היתרה = כסף הפעילות שאצל הגזבר. הדיווחים שלו עצמו (7 הוצאה, 9 הכנסה, למשל הוראות קבע של ההורים) נכנסים אליה אוטומטית. בממשק הניהול, דף Moreshet HaNachal: היתרה, הפירוט, הוספה ידנית, הגדרת הגזבר והמשכורות.
+
+## Campaign: the added day (10 Teves)
+`campaign.EXTRA_PAGE` (item codes 1901...) is filled on the admin campaign page: a catalog upload without page / number
+columns, or one item at a time, with optional pictures. `catalog_pdf.py` makes its A3 page (fonts/ = Heebo and Frank Ruhl
+Libre, OFL) and e-mails it to `CATALOG_EMAIL` (default: the manager).

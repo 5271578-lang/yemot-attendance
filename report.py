@@ -197,7 +197,7 @@ def send_day(hy, hm):
     return send(hy, hm, builder=lambda: build_day(hy, hm))
 
 
-def send(hy, hm, until=None, builder=None, to=None):
+def send(hy, hm, until=None, builder=None, to=None, files=()):
     s = settings()
     if to:
         s["to"] = to
@@ -213,6 +213,9 @@ def send(hy, hm, until=None, builder=None, to=None):
     if csv_text:
         msg.add_attachment(csv_text.encode("utf-8"), maintype="text", subtype="csv",
                            filename=f"summary-{hy}-{hm}.csv")
+    for name, mime, data in files:
+        kind, sub = mime.split("/")
+        msg.add_attachment(data, maintype=kind, subtype=sub, filename=name)
     try:
         with smtplib.SMTP(s["host"], s["port"], timeout=30) as smtp:
             smtp.starttls()

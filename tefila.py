@@ -185,22 +185,26 @@ def entries_of_day(day):
                          "WHERE t.campaign=? AND t.day=? ORDER BY t.created_at", (CAMPAIGN["id"], day)).fetchall()
 
 
-def draw():
-    """Weighted raffle (every day = one ticket); each avrech can win once. Saved with its time, so every draw is on record."""
+def draw(repeat=False):
+    """Weighted raffle (every day = one ticket). Each avrech can win once; with repeat, the same avrech can win several
+    prizes, each time with another of his tickets (a ticket that won is out). Saved with its time, so every draw is on record."""
     tickets = []
     for r in totals():
         tickets += [(r["id"], r["name"])] * r["entries"]
+    n = len(tickets)
     winners = []
     rng = random.SystemRandom()
     for prize in CAMPAIGN["prizes"]:
-        left = [t for t in tickets if t[0] not in {w["id"] for w in winners}]
+        left = tickets if repeat else [t for t in tickets if t[0] not in {w["id"] for w in winners}]
         if not left:
             break
-        eid, name = rng.choice(left)
+        eid, name = won = rng.choice(left)
+        if repeat:
+            tickets.remove(won)
         winners.append({"prize": prize, "id": eid, "name": name})
     with db.connect() as c:
-        c.execute("INSERT INTO tefila_draws(campaign, created_at, tickets, result) VALUES (?,?,?,?)",
-                  (CAMPAIGN["id"], db.now().isoformat(), len(tickets), json.dumps(winners, ensure_ascii=False)))
+        c.execute("INSERT INTO tefila_draws(campaign, created_at, tickets, result, repeat) VALUES (?,?,?,?,?)",
+                  (CAMPAIGN["id"], db.now().isoformat(), n, json.dumps(winners, ensure_ascii=False), int(repeat)))
     return winners
 
 
