@@ -82,7 +82,8 @@ CREATE TABLE IF NOT EXISTS camp_dedications (
 
 
 BOOK_EXTRA = (("category", "TEXT"), ("publisher", "TEXT"), ("note", "TEXT"), ("volumes", "TEXT"),
-              ("counted", "INTEGER NOT NULL DEFAULT 1"))
+              ("counted", "INTEGER NOT NULL DEFAULT 1"),
+              ("copies", "INTEGER NOT NULL DEFAULT 1"))   # how many donors can dedicate this book (each a copy)
 
 
 def init():
@@ -212,9 +213,12 @@ def replace_catalog(rows):
         out.append((sku_of(p, n), int(p), int(n), t.strip(), float(pr), x.get("category"), x.get("publisher"),
                     x.get("note"), x.get("volumes"), 0 if x.get("counted") is False else 1))
     with db.connect() as c:
+        keep = {(r[0], r[1]): r[2] for r in c.execute("SELECT sku, title, copies FROM camp_books WHERE copies>1")}
         c.execute("DELETE FROM camp_books WHERE page<>? OR ?", (EXTRA_PAGE, any(int(r[0]) == EXTRA_PAGE for r in rows)))
         c.executemany("INSERT OR REPLACE INTO camp_books(sku, page, pos, title, price, category, publisher, note, "
                       "volumes, counted) VALUES (?,?,?,?,?,?,?,?,?,?)", out)
+        for (sku, title), n in keep.items():          # the same book at the same code keeps its number of copies
+            c.execute("UPDATE camp_books SET copies=? WHERE sku=? AND title=?", (n, sku, title))
 
 
 def page_title(page):
@@ -347,21 +351,47 @@ def read_catalog_file(path, auto_number=False):
 
 # ---- dedications ------------------------------------------------------------
 
+def copies_of(sku):
+    """How many copies of this book can be dedicated (1 unless set otherwise)."""
+    with db.connect() as c:
+        r = c.execute("SELECT copies FROM camp_books WHERE sku=?", (sku,)).fetchone()
+    return max(1, (r["copies"] if r and r["copies"] else 1))
+
+
 def taken(sku, now=None, except_id=None):
-    """Dedicated (paid), or being paid for right now by someone else."""
+    """All its copies dedicated (paid), or being paid for right now by someone else."""
     now = now or db.now()
+    n = 0
     with db.connect() as c:
         for d in c.execute("SELECT * FROM camp_dedications WHERE sku=? AND status IN ('paid','paying','check','pledge')", (sku,)):
             if d["id"] == except_id:
                 continue
             if d["status"] != "paying" or db.parse(d["created_at"]) > now - timedelta(minutes=HOLD_MINUTES):
-                return True
-    return False
+                n += 1
+    return n >= copies_of(sku)
+
+
+def dedicated_counts():
+    """{sku: how many copies were dedicated (paid or pledged)}."""
+    with db.connect() as c:
+        return {r[0]: r[1] for r in c.execute("SELECT sku, COUNT(*) FROM camp_dedications "
+                                             "WHERE status IN ('paid','pledge') GROUP BY sku")}
 
 
 def dedicated_skus():
+    """Books with at least one dedication."""
+    return set(dedicated_counts())
+
+
+def full_skus():
+    """Books with all their copies dedicated (no more donations for them)."""
+    n = dedicated_counts()
+    return {b["sku"] for b in books() if n.get(b["sku"], 0) >= max(1, b["copies"] or 1)}
+
+
+def set_copies(sku, copies):
     with db.connect() as c:
-        return {r[0] for r in c.execute("SELECT DISTINCT sku FROM camp_dedications WHERE status IN ('paid','pledge')")}
+        return c.execute("UPDATE camp_books SET copies=? WHERE sku=?", (max(1, int(copies)), sku)).rowcount
 
 
 def hold(sku, phone, employee_id, recording, status="paying"):
@@ -464,7 +494,8 @@ def summary():
     full price of the dedicated books and the general donations of that night. Books marked 'not counted' (like a
     very expensive set) are left out of the base of the target, but when dedicated they do add to the page."""
     base, step, target = pct("campaign_base"), pct("campaign_step"), pct("campaign_target")
-    done = dedicated_skus()
+    counts = dedicated_counts()
+    done = set(counts)
     by_page = {}
     for b in books():
         by_page.setdefault(b["page"], []).append(b)
@@ -477,11 +508,11 @@ def summary():
         need = math.ceil(len(cb) * target - 1e-9)               # books needed for the target (counted books only)
         page_value = sum(b["price"] for b in cb)
         need_value = page_value * target
-        got_value = sum(b["price"] for b in bs if b["sku"] in done) + gifts.get(p, 0)
+        got_value = sum(b["price"] * counts.get(b["sku"], 0) for b in bs) + gifts.get(p, 0)   # every copy adds
         filled = bool(cb) and (n_done >= need or got_value >= need_value - 1e-6)
         disc = base + step * filled_before
-        value = sum(b["price"] for b in bs if b["sku"] in done)
-        final = sum(money(b["price"] * (1 - disc)) for b in bs if b["sku"] in done)
+        value = sum(b["price"] * counts.get(b["sku"], 0) for b in bs)
+        final = sum(money(b["price"] * (1 - disc)) * counts.get(b["sku"], 0) for b in bs)
         out.append({"page": p, "books": len(cb), "all_books": len(bs), "done": n_done, "need": need,
                     "page_value": page_value, "need_value": need_value, "got_value": got_value,
                     "gifts": gifts.get(p, 0), "filled": filled, "filled_before": filled_before, "discount": disc,

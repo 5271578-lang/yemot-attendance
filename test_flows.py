@@ -2345,6 +2345,31 @@ def test_agent_campaign_dedicate():
     assert not agent.do({"action": "campaign_dedicate", "sku": 9999})[0]
 
 
+def test_agent_campaign_copies():
+    import agent
+    seed()
+    campaign = camp_setup()
+    at(2026, 12, 8, 12, 0)
+    title = campaign.book(1109)["title"]
+    ok, msg = agent.do({"action": "campaign_copies", "sku": 1109, "dry": True})
+    assert ok and "copies 1" in msg, msg
+    ok, msg = agent.do({"action": "campaign_copies", "sku": 1109, "copies": 3})
+    assert ok and "copies 3" in msg, msg
+    before = next(r for r in campaign.summary() if r["page"] == 1)
+    for i in range(3):
+        assert not campaign.taken(1109), i
+        assert agent.do({"action": "campaign_dedicate", "sku": 1109, "donor": f"D{i}"})[0]
+        assert (1109 in campaign.full_skus()) == (i == 2)
+    assert campaign.taken(1109)
+    assert not agent.do({"action": "campaign_dedicate", "sku": 1109, "donor": "D4"})[0]
+    row = next(r for r in campaign.summary() if r["page"] == 1)
+    price = campaign.book(1109)["price"]
+    assert row["value"] - before["value"] == 3 * price and row["done"] == before["done"] + 1
+    assert len([x for x in campaign.refunds() if x["d"]["sku"] == 1109]) == 3
+    assert not agent.do({"action": "campaign_copies", "title_has": "no such title", "copies": 3})[0]
+    assert title
+
+
 def test_campaign_cash_on_the_line_for_staff_only():
     seed()
     campaign = camp_setup()

@@ -72,6 +72,9 @@ def do(a):
                     book's title contains it)}   a manual book dedication, the same as the admin page
       campaign_end {until: "YYYY-MM-DDTHH:MM"}   move the end of the Chanuka campaign (the same as the admin page);
                     the answer tells the old end
+      campaign_copies {copies, title_has | sku, page (optional), dry: bool}   how many donors can dedicate a book
+                    (default 1: the book closes after one donation). title_has sets every book whose title contains it
+                    (on that page if given); dry only lists the matches. The answer lists the books and their donations.
       tefila_draw {again: bool, email: bool, repeat: bool (the same avrech can win several prizes)}   the Tefila B'Koach raffle, the same as the admin page button. Refused
                     when a draw is already on record, unless again; email sends the results to REPORT_EMAIL
     """
@@ -87,6 +90,8 @@ def do(a):
         return _campaign_dedicate(a)
     if kind == "campaign_end":
         return _campaign_end(a)
+    if kind == "campaign_copies":
+        return _campaign_copies(a)
     if kind == "tefila_draw":
         return _tefila_draw(a)
     e = _emp(a.get("employee_id", 0)) if a.get("employee_id") is not None else None
@@ -159,6 +164,27 @@ def _campaign_dedicate(a):
     paid = float(a.get("paid") or campaign.pay_now(b))
     did = campaign.add_manual(sku, (a.get("donor") or "").strip(), "", paid, (a.get("note") or "").strip())
     return True, f"dedication #{did}: book {sku} '{b['title']}', paid {paid:g}"
+
+
+def _campaign_copies(a):
+    import campaign
+    n = int(a.get("copies") or 0)
+    if not 1 <= n <= 100 and not a.get("dry"):
+        return False, "copies must be 1..100"
+    sku, has, page = a.get("sku"), (a.get("title_has") or "").strip(), a.get("page")
+    if not sku and not has:
+        return False, "sku or title_has is needed"
+    bs = [b for b in campaign.books() if (int(sku) == b["sku"] if sku else has in b["title"])
+          and (page is None or b["page"] == int(page))]
+    if not bs:
+        return False, "no such book"
+    cnt = campaign.dedicated_counts()
+    if not a.get("dry"):
+        for b in bs:
+            campaign.set_copies(b["sku"], n)
+    rows = [f"{b['sku']} {b['title']} (page {b['page']}, copies {n if not a.get('dry') else (b['copies'] or 1)}, "
+            f"dedicated {cnt.get(b['sku'], 0)})" for b in bs]
+    return True, ("matches: " if a.get("dry") else "set: ") + "; ".join(rows)
 
 
 def _campaign_end(a):

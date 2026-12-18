@@ -3277,7 +3277,7 @@ def camp_cat_pick(r, answer, page):
 
 
 def camp_page(r, page, cat):
-    done = campaign.dedicated_skus()
+    done = campaign.full_skus()
     if cat:
         r.say(CAMP["cat_head"].format(cat=_spoken(cat)))
     for b in campaign.books():
